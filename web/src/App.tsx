@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { Route, Routes, useLocation } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { api } from './lib/api';
 import { TabBar, Loading } from './components/shell';
 import type { Brand as BrandType } from './components/shell';
@@ -118,6 +118,9 @@ export default function App() {
           <Route path="/brand" element={<BrandSettings />} />
           <Route path="/admin" element={<AdminSettings />} />
           <Route path="/users" element={<Users />} />
+          {/* /login is a common bookmark and the target of old links; signed-in
+              users are simply taken to the dashboard. */}
+          <Route path="/login" element={<Navigate to="/" replace />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
         <TabBar />
