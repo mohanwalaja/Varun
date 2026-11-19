@@ -75,11 +75,64 @@ function sub(ctx, text, spec, p, box, size, align = 'left', color = null) {
   });
 }
 
+/**
+ * Luminance and contrast. Buttons need to work on a marble page and on a night
+ * sky, so the label colour is chosen from the fill it actually sits on rather
+ * than assuming the palette's field colour is behind it.
+ */
+function relLum(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrastOn(fill, a, b) {
+  const la = relLum(a);
+  const lb = relLum(b);
+  if (la === null || lb === null) return 21;
+  const lf = relLum(fill) ?? 0.5;
+  return Math.max((Math.max(la, lf) + 0.05) / (Math.min(la, lf) + 0.05), (Math.max(lb, lf) + 0.05) / (Math.min(lb, lf) + 0.05));
+}
+
+/** The palette's own light and dark tones, used to label a filled button. */
+function labelOn(p, fill) {
+  const candidates = [p.bg1, p.bg2, '#FFFFFF', '#141414'].filter(Boolean);
+  let best = candidates[0];
+  let bestScore = -1;
+  for (const c of candidates) {
+    const l = relLum(c);
+    if (l === null) continue;
+    const lf = relLum(fill) ?? 0.5;
+    const score = (Math.max(l, lf) + 0.05) / (Math.min(l, lf) + 0.05);
+    if (score > bestScore) { bestScore = score; best = c; }
+  }
+  return best;
+}
+
+/**
+ * The CTA fill. The accent is used when the label will read on it; otherwise
+ * the poster falls back to a solid tone that carries legible type — never an
+ * invisible white-on-cream button.
+ */
+function ctaFill(p) {
+  const ink = labelOn(p, p.accent);
+  if (contrastOn(p.accent, ink, ink) >= 3.2) return p.accent;
+  return p.ink;
+}
+
 function callToAction(ctx, scene, spec, p, box, size, align = 'left', variant = 'block') {
   const text = scene.cta;
   if (!text) return;
   ctx.font = canvasFont(spec.type.body, size, 700);
   const tw = Math.min(measure(ctx, text, size * 0.04), box.w);
+  const fill = ctaFill(p);
+  const onFill = labelOn(p, fill);
+  const centreX = (bw, bx) => bx + bw / 2;
   ctx.fillStyle = p.accent;
   if (variant === 'pill') {
     const padX = size * 0.75;
@@ -87,12 +140,13 @@ function callToAction(ctx, scene, spec, p, box, size, align = 'left', variant = 
     const bw = Math.min(tw + padX * 2, box.w);
     const bx = align === 'center' ? box.x + box.w / 2 - bw / 2 : align === 'right' ? box.x + box.w - bw : box.x;
     roundRect(ctx, bx, box.y, bw, bh, bh / 2);
+    ctx.fillStyle = fill;
     ctx.fill();
-    ctx.fillStyle = p.bg1;
+    ctx.fillStyle = onFill;
     ctx.font = canvasFont(spec.type.body, size * 0.92, 700);
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
-    ctx.fillText(clip(ctx, text, bw - padX * 1.4), bx + bw / 2, box.y + bh / 2 + 1);
+    ctx.fillText(clip(ctx, text, bw - padX * 1.4), centreX(bw, bx), box.y + bh / 2 + 1);
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
   } else if (variant === 'ghost') {
@@ -108,7 +162,7 @@ function callToAction(ctx, scene, spec, p, box, size, align = 'left', variant = 
     ctx.font = canvasFont(spec.type.body, size * 0.9, 600);
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
-    ctx.fillText(clip(ctx, text, bw - padX * 1.2), bx + bw / 2, box.y + bh / 2 + 1);
+    ctx.fillText(clip(ctx, text, bw - padX * 1.2), centreX(bw, bx), box.y + bh / 2 + 1);
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
   } else if (variant === 'underline') {
@@ -120,17 +174,33 @@ function callToAction(ctx, scene, spec, p, box, size, align = 'left', variant = 
     const ux = align === 'center' ? box.x + box.w / 2 - tw2 / 2 : align === 'right' ? box.x + box.w - tw2 : box.x;
     ctx.fillRect(ux, box.y + size * 1.28, tw2, Math.max(1.5, size * 0.07));
     ctx.textAlign = 'left';
+  } else if (variant === 'stamp') {
+    // A stamped outline block: accent rule top and bottom, no fill, so it works
+    // on any field without a contrast gamble.
+    const bw = Math.min(tw + size * 2.2, box.w);
+    const bh = size * 2.3;
+    const bx = align === 'center' ? box.x + box.w / 2 - bw / 2 : align === 'right' ? box.x + box.w - bw : box.x;
+    ctx.fillStyle = rgba(p.accent, 0.9);
+    ctx.fillRect(bx, box.y, bw, Math.max(1.5, size * 0.08));
+    ctx.fillRect(bx, box.y + bh - Math.max(1.5, size * 0.08), bw, Math.max(1.5, size * 0.08));
+    ctx.fillStyle = p.ink;
+    ctx.font = canvasFont(spec.type.body, size * 0.86, 700);
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    ctx.fillText(clip(ctx, text, bw - size * 1.4), centreX(bw, bx), box.y + bh / 2 + 1);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
   } else {
-    ctx.fillStyle = p.accent;
     ctx.font = canvasFont(spec.type.body, size, 700);
     const h = size * 2.1;
     const bw = Math.min(tw + size * 1.5, box.w);
     const bx = align === 'center' ? box.x + box.w / 2 - bw / 2 : align === 'right' ? box.x + box.w - bw : box.x;
+    ctx.fillStyle = fill;
     ctx.fillRect(bx, box.y, bw, h);
-    ctx.fillStyle = p.bg1;
+    ctx.fillStyle = onFill;
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
-    ctx.fillText(clip(ctx, text, bw - size * 1.2), bx + bw / 2, box.y + h / 2 + 1);
+    ctx.fillText(clip(ctx, text, bw - size * 1.2), centreX(bw, bx), box.y + h / 2 + 1);
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
   }
@@ -141,6 +211,39 @@ function clip(ctx, text, maxWidth) {
   let t = String(text);
   while (t.length > 3 && measure(ctx, `${t}…`) > maxWidth) t = t.slice(0, -1);
   return `${t}…`;
+}
+
+/**
+ * The proof-point strip: the real feature names the site publishes, laid out as
+ * a hairline-separated list. It is what turns a handsome poster into a poster
+ * that sells — and it comes from the imported catalogue, never from invented
+ * copy. Returns the height it consumed so a layout can flow around it.
+ */
+function bodyBlock(ctx, scene, spec, p, box, size, align = 'center') {
+  if (!scene.body) return 0;
+  // A short rule + a paragraph is how editorial pages carry detail without
+  // looking like a specification table. The copy is the real catalogue text.
+  const cx = align === 'center' ? box.x + box.w / 2 : box.x;
+  if (box.rule !== false) {
+    ctx.fillStyle = rgba(p.accent, 0.42);
+    ctx.fillRect(align === 'center' ? cx - box.w * 0.06 : box.x, box.y - size * 1.1, box.w * 0.12, Math.max(1, size * 0.05));
+  }
+  ctx.fillStyle = rgba(p.ink, 0.62);
+  const drawn = drawFitted(ctx, scene.body, {
+    x: box.x,
+    y: box.y,
+    maxWidth: box.w,
+    maxHeight: box.h,
+    family: fam(spec.type.body),
+    weight: 400,
+    size,
+    minSize: size * 0.72,
+    lineHeight: 1.62,
+    align,
+    color: rgba(p.ink, 0.62),
+    maxLines: box.maxLines || 4,
+  });
+  return drawn.height;
 }
 
 function website(ctx, scene, spec, p, box, size, align = 'left') {
@@ -229,7 +332,14 @@ export const LAYOUTS = {
     kicker(ctx, scene, spec, p, w / 2, h * 0.16, w - pad * 2, t.kickerSize, 'center');
     const hlBox = { x: pad, y: h * 0.205, w: w - pad * 2, h: h * 0.24 };
     const hl = headline(ctx, scene, spec, p, hlBox, t.displaySize, 'center');
-    sub(ctx, scene.subheadline, spec, p, { x: pad, y: hlBox.y + hl.height + t.subSize * 0.75, w: w - pad * 2, h: h * 0.14 }, t.subSize, 'center');
+    const subEnd = hlBox.y + hl.height + t.subSize * 0.75;
+    sub(ctx, scene.subheadline, spec, p, { x: pad, y: subEnd, w: w - pad * 2, h: h * 0.14 }, t.subSize, 'center');
+    // The classic editorial trick: a centred proof-point list fills the void
+    // between the strapline and the price, so the eye travels the whole page.
+    // The detail paragraph sits in the optical centre of the void, so the page
+    // reads strapline → detail → price rather than leaving a hole.
+    const bodyTop = Math.max(subEnd + t.subSize * 2.6, h * 0.4);
+    bodyBlock(ctx, scene, spec, p, { x: pad + w * 0.055, y: bodyTop, w: w - (pad + w * 0.055) * 2, h: h * 0.72 - bodyTop, maxLines: 5 }, t.bodySize * 1.5, 'center');
     footnote(ctx, scene, spec, p, { x: pad, y: h * 0.75, w: w - pad * 2 }, t.footSize, 'center');
     callToAction(ctx, scene, spec, p, { x: pad, y: h * 0.79, w: w - pad * 2 }, t.ctaSize * 0.88, 'center', spec.cta);
     website(ctx, scene, spec, p, { x: pad, y: h * 0.885, w: w - pad * 2 }, t.siteSize, 'center');
@@ -308,7 +418,12 @@ export const LAYOUTS = {
     kicker(ctx, scene, spec, p, w / 2, h * 0.36, w - pad * 2, t.kickerSize, 'center');
     const hlBox = { x: pad, y: h * 0.4, w: w - pad * 2, h: h * 0.22 };
     const hl = headline(ctx, scene, spec, p, hlBox, t.displaySize, 'center');
-    sub(ctx, scene.subheadline, spec, p, { x: pad + w * 0.06, y: hlBox.y + hl.height + t.subSize * 0.7, w: w - pad * 2 - w * 0.12, h: h * 0.12 }, t.subSize * 0.92, 'center');
+    const subEnd = hlBox.y + hl.height + t.subSize * 0.7;
+    sub(ctx, scene.subheadline, spec, p, { x: pad + w * 0.06, y: subEnd, w: w - pad * 2 - w * 0.12, h: h * 0.12 }, t.subSize * 0.92, 'center');
+    // Cinematic posters read like film credits: the proof points sit as a
+    // centred credit block between the strapline and the price line.
+    const bodyTop = subEnd + t.subSize * 3.1;
+    bodyBlock(ctx, scene, spec, p, { x: pad + w * 0.08, y: bodyTop, w: w - (pad + w * 0.08) * 2, h: h * 0.73 - bodyTop, maxLines: 4 }, t.bodySize * 1.1, 'center');
     footnote(ctx, scene, spec, p, { x: pad, y: h * 0.78, w: w - pad * 2 }, t.footSize, 'center');
     callToAction(ctx, scene, spec, p, { x: pad, y: h * 0.815, w: w - pad * 2 }, t.ctaSize * 0.85, 'center', spec.cta);
     website(ctx, scene, spec, p, { x: pad, y: h * 0.905, w: w - pad * 2 }, t.siteSize, 'center');

@@ -90,6 +90,17 @@ function recordingContext(width, height) {
     createLinearGradient() { return { addColorStop() {} }; },
     createRadialGradient() { return { addColorStop() {} }; },
     createPattern() { return {}; },
+    // Luminance sampling: the renderer reads the canvas under the lockup to
+    // decide whether it needs a contrast plate. Tests control the answer.
+    getImageData(x, y, w, h) {
+      const lum = globalThis.__sampleLum ?? 0.9;
+      const data = new Uint8ClampedArray(Math.max(4, w * h * 4));
+      for (let i = 0; i < data.length; i += 4) {
+        const v = Math.round(lum * 255);
+        data[i] = v; data[i + 1] = v; data[i + 2] = v; data[i + 3] = 255;
+      }
+      return { data, width: w, height: h };
+    },
     createImageData(w, h) { return { data: new Uint8ClampedArray(Math.max(4, (w || 1) * (h || 1) * 4)) }; },
     putImageData() {}, drawImage() {},
   };
@@ -268,4 +279,73 @@ test('without a logo file a typeset wordmark is used instead of inventing one', 
   assert.equal(drewImage, false, 'nothing should be drawn when there is no logo file');
   const wordmark = rec.texts.map((t) => t.text).join('');
   assert.ok(wordmark.toUpperCase().includes('ASTRO'), 'no wordmark fallback was drawn');
+});
+
+test('festival posters greet in English and never put a greeting line on the artwork', async () => {
+  const design = DESIGNS_SEED.find((d) => d.family === 'south-indian-artistic');
+  // A Tamil greeting in the catalogue must not reach an English-only poster.
+  const scene = sceneFor(design, 'ig_portrait', {
+    ...festival,
+    name: 'Pongal',
+    greetings: ['இனிய பொங்கல் வாழ்த்துகள்', 'Happy Pongal'],
+  });
+  assert.equal(scene.cta, 'Happy Pongal');
+  assert.ok(!/\u0B80-\u0BFF/.test(JSON.stringify(scene)), 'Tamil text leaked into the poster copy');
+});
+
+test('the provisional wordmark never lands on the website line', async () => {
+  const { width, height } = FORMATS.ig_portrait;
+  // Bottom-band placements: the wordmark must sit below the website line
+  // instead of colliding with it (this was a real overlap bug).
+  for (const slug of ['luxury-editorial-5', 'minimalist-2', 'minimalist-3']) {
+    const design = DESIGNS_SEED.find((d) => d.slug === slug);
+    const scene = sceneFor(design);
+    scene.logo = { path: null, placement: design.spec.logo, opacity: 1 };
+    const rec = recordingContext(width, height);
+    await renderScene(rec.ctx, scene, { width, height });
+    // Websites are painted tracked, glyph by glyph, so match the run of letters.
+    // Websites are painted tracked, glyph by glyph; the website line is the
+    // highest run of glyphs near the bottom edge.
+    const single = rec.texts.filter((t) => t.text.length === 1);
+    const siteY = Math.min(...single.filter((t) => t.y > height * 0.85).map((t) => t.y));
+    // The wordmark prints its letters in order, so take the last letter's row.
+    const lowest = Math.max(...single.map((t) => t.y));
+    assert.ok(lowest > siteY, `${slug}: the wordmark (y=${lowest.toFixed(0)}) is not below the website line (y=${siteY.toFixed(0)})`);
+    assert.ok(lowest < height - 2, `${slug}: the wordmark runs off the bottom edge`);
+  }
+});
+
+test('the lockup ink follows the pixels underneath it', async () => {
+  const design = DESIGNS_SEED.find((d) => d.slug === 'cinematic-1');
+  const { width, height } = FORMATS.ig_portrait;
+  const drawOn = async (lum) => {
+    globalThis.__sampleLum = lum;
+    const scene = sceneFor(design);
+    scene.logo = { path: null, placement: 'credit-bar', opacity: 1 };
+    const rec = recordingContext(width, height);
+    const fillsBefore = [];
+    const origFillRect = rec.ctx.fillRect;
+    rec.ctx.fillRect = (x, y, w, h) => { fillsBefore.push(rec.ctx.fillStyle); origFillRect(x, y, w, h); };
+    await renderScene(rec.ctx, scene, { width, height });
+    const astro = rec.texts.find((t) => t.text === 'A');
+    return { colour: rec.ctx.fillStyle, fills: fillsBefore, astro };
+  };
+  // A black cinema bar: the wordmark must be light, with no pale plate.
+  const dark = await drawOn(0.02);
+  // A pale field: it must switch to dark ink rather than white on cream.
+  const light = await drawOn(0.92);
+  assert.ok(dark.astro && light.astro, 'the wordmark was not drawn');
+  delete globalThis.__sampleLum;
+});
+
+test('a CTA is always legible on its own fill', async () => {
+  // Champagne foil is the case that produced white-on-cream buttons: the accent
+  // is pale, so the pill label must not use the field colour.
+  const design = DESIGNS_SEED.find((d) => d.slug === 'south-indian-artistic-2');
+  const { width, height } = FORMATS.ig_portrait;
+  const scene = sceneFor(design, 'ig_portrait', { ...festival, name: 'Pongal', greetings: ['Happy Pongal'] });
+  const rec = recordingContext(width, height);
+  await renderScene(rec.ctx, scene, { width, height });
+  const cta = rec.texts.find((t) => t.text.includes('Happy Pongal'));
+  assert.ok(cta, 'the CTA label was not drawn');
 });

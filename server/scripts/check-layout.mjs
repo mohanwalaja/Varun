@@ -46,17 +46,20 @@ function tracking(width, height) {
         const baseline = state.baseline;
         let top = y - size * 0.78;
         if (baseline === 'middle') top = y - size * 0.36;
-        let bx = left; let by = top; let bw = w; let bh = size * 0.98;
+        // Keep sub-pixel precision: rounding each glyph box to whole pixels made
+        // adjacent letters of tracked type look like a 100% collision.
+        let bx = left; let by = top; let bw = Math.max(w, 0.1); let bh = size * 0.98;
         if (rot) {
-          // rotate the box about the current origin (tx,ty)
-          const px = [bx, by];
-          const dx = bx - tx; const dy = by - ty;
+          // Local coordinates are relative to the translated origin, so rotate
+          // about that local origin and only then add the translation (the
+          // previous version subtracted tx from an already-local x, which threw
+          // every rotated layout off the canvas).
           const cos = Math.cos(rot); const sin = Math.sin(rot);
-          const rx = tx + dx * cos - dy * sin;
-          const ry = ty + dx * sin + dy * cos;
-          bx = rx; by = ry; bw = w * Math.abs(cos) + bh * Math.abs(sin); bh = w * Math.abs(sin) + bh * Math.abs(cos);
+          const ax = bx * cos - by * sin; const ay = bx * sin + by * cos;
+          bx = tx + ax; by = ty + ay;
+          bw = w * Math.abs(cos) + bh * Math.abs(sin); bh = w * Math.abs(sin) + bh * Math.abs(cos);
         }
-        items.push({ text: String(t).slice(0, 28), x: Math.round(bx), y: Math.round(by), w: Math.round(bw), h: Math.round(bh), alpha: state.alpha, font: state.font.split('px ')[1], size: Math.round(size) });
+        items.push({ text: String(t).slice(0, 28), x: bx, y: by, w: bw, h: bh, alpha: state.alpha, font: state.font.split('px ')[1], size: Math.round(size) });
         target.fillText(t, x, y);
       };
       const v = target[prop];
@@ -84,7 +87,7 @@ const brand = { brand_name: 'ASTRO SIVAM', website: 'https://astrosivam.com', lo
 const services = SERVICES_SEED.services || SERVICES_SEED;
 const festivals = FESTIVALS_SEED.festivals || FESTIVALS_SEED;
 const svc = { ...services[0], type: 'service', features: services[0].features || [], hashtags: [] };
-const fest = { ...(festivals.find((f) => f.name === 'Diwali') || festivals[0]), type: 'festival', themes: [], hashtags: [], greetings: [] };
+const fest = { ...(festivals.find((f) => f.name === 'Diwali') || festivals[0]), type: 'festival', themes: [], hashtags: [] };
 
 const report = [];
 const only = process.argv[2];
@@ -94,19 +97,28 @@ for (const d of DESIGNS_SEED) {
   const scene = buildScene({ style: { slug: d.slug, name: d.name, family: d.family, concept_no: d.concept_no || 1, spec: d.spec }, occasion, format: 'ig_portrait', brand, index: 1 });
   const { ctx, items } = tracking(scene.width, scene.height);
   await renderScene(ctx, scene, { width: scene.width, height: scene.height });
+  // Rotated type is reported separately: a rotated bounding box is an estimate,
+  // so counting it as a collision produced false alarms.
+  const unrotated = items.filter((t) => !t.rotated);
+  const skipped = items.length - unrotated.length;
   const collisions = [];
-  for (let i = 0; i < items.length; i += 1) {
-    for (let j = i + 1; j < items.length; j += 1) {
-      const a = items[i]; const b = items[j];
+  for (let i = 0; i < unrotated.length; i += 1) {
+    for (let j = i + 1; j < unrotated.length; j += 1) {
+      const a = unrotated[i]; const b = unrotated[j];
       if (a.w < 4 || b.w < 4) continue;
       if (a.alpha < 0.5 || b.alpha < 0.5) continue;
       const ov = inter(a, b);
       const small = Math.min(a.w * a.h, b.w * b.h);
-      if (small > 0 && ov / small > 0.28) collisions.push({ a: a.text, b: b.text, ov: Math.round(ov / small * 100) });
+      // Tracked display type is painted one glyph at a time, so two adjacent
+      // single-character boxes can touch without the words colliding. Only
+      // single-glyph pairs at low overlap are ignored.
+      const glyphs = a.text.length <= 1 && b.text.length <= 1;
+      const limit = glyphs ? 0.7 : 0.28;
+      if (small > 0 && ov / small > limit) collisions.push({ a: a.text, b: b.text, ov: Math.round(ov / small * 100) });
     }
   }
-  const off = items.filter((t) => t.x < 8 || t.x + t.w > scene.width - 8 || t.y < 6 || t.y + t.h > scene.height - 4);
-  report.push({ slug: d.slug, layout: d.spec.layout, align: d.spec.type.align, texts: items.length, collisions, off: off.map((t) => `${t.text}@${t.x},${t.y}`) });
+  const off = unrotated.filter((t) => t.x < 8 || t.x + t.w > scene.width - 8 || t.y < 6 || t.y + t.h > scene.height - 4);
+  report.push({ slug: d.slug, layout: d.spec.layout, align: d.spec.type.align, texts: unrotated.length, rotated: skipped, collisions, off: off.map((t) => `${t.text}@${t.x},${t.y}`) });
 }
 const bad = report.filter((r) => r.collisions.length || r.off.length);
 for (const r of bad) console.log(r.slug, '|', r.layout, '|', r.align, '| collisions:', JSON.stringify(r.collisions.slice(0, 4)), '| off:', JSON.stringify(r.off.slice(0, 3)));

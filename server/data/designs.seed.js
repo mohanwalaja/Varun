@@ -38,6 +38,14 @@ const D = (family, conceptNo, name, description, spec) => ({
   spec,
 });
 
+/**
+ * Logo placements. The four "seal" placements draw the official logo as a
+ * decorative seal inside the art window — on the letterbox bars of a cinematic
+ * poster they would sit in a solid band, so those designs use the safe corner
+ * placements the renderer draws with its own plate.
+ */
+export const LOGO_PLACEMENTS = ['top-center', 'top-left', 'top-right', 'badge', 'bottom-center', 'bottom-left', 'bottom-right', 'seal', 'credit-bar'];
+
 export const DESIGNS_SEED = [
   // ── 1. LUXURY EDITORIAL ───────────────────────────────────────────────────
   D('luxury-editorial', 1, 'Marble & Gold Atelier',
@@ -329,7 +337,7 @@ export const DESIGNS_SEED = [
       palette: { bg1: '#0A0B0D', bg2: '#1A1D22', ink: '#F5F1E8', accent: '#E2B04A', soft: '#8C8F96' },
       type: { display: 'oswald', body: 'inter', scale: 1.16, weight: 600, tracking: 0.08, case: 'upper', italic: false, align: 'center' },
       deco: ['letterbox', 'sparkles'], art: 'constellation',
-      logo: 'bottom-center', cta: 'underline',
+      logo: 'credit-bar', cta: 'underline',
     }),
   D('cinematic', 2, 'Golden Hour Backlight',
     'Warm backlit haze with a huge soft sun and low-set title mass.',
@@ -338,7 +346,7 @@ export const DESIGNS_SEED = [
       palette: { bg1: '#F6B26B', bg2: '#7C2D12', ink: '#1C0F07', accent: '#FFF3D4', soft: '#8A4A22' },
       type: { display: 'dmserif', body: 'inter', scale: 1.08, weight: 400, tracking: -0.01, case: 'none', italic: true, align: 'left' },
       deco: ['letterbox', 'sun-rays'], art: 'line-sun',
-      logo: 'bottom-left', cta: 'ghost',
+      logo: 'credit-bar', cta: 'ghost',
     }),
   D('cinematic', 3, 'Noir Spotlight',
     'Hard monochrome spotlight, deep blacks and a narrow tracking-wide title.',
@@ -347,7 +355,7 @@ export const DESIGNS_SEED = [
       palette: { bg1: '#08090A', bg2: '#141619', ink: '#F2F3F5', accent: '#C9CDD2', soft: '#6B7076' },
       type: { display: 'syncopate', body: 'inter', scale: 0.9, weight: 700, tracking: 0.22, case: 'upper', italic: false, align: 'center' },
       deco: ['letterbox', 'crosshair'], art: null,
-      logo: 'top-center', cta: 'ghost',
+      logo: 'credit-bar', cta: 'ghost',
     }),
   D('cinematic', 4, 'Starfield Epic',
     'Deep space starfield with a rising horizon arc and a wide-tracked epic title.',
@@ -356,7 +364,7 @@ export const DESIGNS_SEED = [
       palette: { bg1: '#040B1C', bg2: '#0B1836', ink: '#E8F1FF', accent: '#8AB4F8', soft: '#6C7FA3' },
       type: { display: 'cinzel', body: 'inter', scale: 1.0, weight: 400, tracking: 0.16, case: 'upper', italic: false, align: 'right' },
       deco: ['sparkles', 'arc'], art: 'planet-arc',
-      logo: 'bottom-left', cta: 'pill',
+      logo: 'credit-bar', cta: 'pill',
     }),
   D('cinematic', 5, 'Smoke & Ember',
     'Plume smoke with ember sparks and a warm ivory serif title over black.',
@@ -365,7 +373,7 @@ export const DESIGNS_SEED = [
       palette: { bg1: '#0B0A09', bg2: '#2A1A12', ink: '#F7E9D7', accent: '#E2723B', soft: '#8A7566' },
       type: { display: 'cormorant', body: 'manrope', scale: 1.06, weight: 700, tracking: 0.02, case: 'none', italic: false, align: 'left' },
       deco: ['ember-dots', 'letterbox'], art: 'flame',
-      logo: 'top-left', cta: 'block',
+      logo: 'credit-bar', cta: 'block',
     }),
 
   // ── 8. PREMIUM TYPOGRAPHY ─────────────────────────────────────────────────

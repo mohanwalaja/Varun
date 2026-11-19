@@ -91,9 +91,11 @@ export const DECORATIONS = {
   },
 
   'stamp'(ctx, g, p, scene) {
-    // Top centre: the bottom edge of every layout is reserved for the website
-    // line and the call to action, so a roundel there would collide with them.
+    // A roundel that prints the brand name must not sit on top of the real
+    // lockup; when a logo occupies the top band the stamp steps aside entirely.
     const { x, y, w, h } = g.frame;
+    const logo = g.logoBox;
+    if (logo && logo.y < h * 0.2 && Math.abs(logo.x + logo.w / 2 - (x + w * 0.5)) < w * 0.3) return;
     const cx = x + w * 0.5;
     const cy = y + h * 0.075;
     const r = w * 0.045;
@@ -161,16 +163,22 @@ export const DECORATIONS = {
   },
 
   'index-number'(ctx, g, p, scene) {
-    // A quiet folio number in the top-left margin. The top-right belongs to the
-    // brand wordmark and the bottom edge to the website line.
-    const { x, y, w } = g.frame;
+    // A quiet folio number in the top-left margin, moved inward when the logo
+    // or the headline occupies that corner. The top-right belongs to the
+    // wordmark and the bottom edge to the website line.
+    const { x, y, w, h } = g.frame;
+    const size = Math.round(w * 0.042);
     ctx.save();
     ctx.fillStyle = rgba(p.accent, 0.42);
-    ctx.font = `600 ${Math.round(w * 0.042)}px "Manrope", sans-serif`;
+    ctx.font = `600 ${size}px "Manrope", sans-serif`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    ctx.fillText(String(scene?.styleNo || '01').padStart(2, '0'), x + w * 0.012, y + w * 0.004);
-    ctx.fillRect(x + w * 0.012, y + w * 0.045, w * 0.055, Math.max(1, w * 0.0016));
+    const logo = g.logoBox;
+    const logoTopLeft = logo && logo.y < h * 0.16 && logo.x < x + w * 0.4;
+    const kickerTop = g.textBand && g.textBand.top < h * 0.16;
+    const inset = logoTopLeft || kickerTop ? h * 0.075 : w * 0.004;
+    ctx.fillText(String(scene?.styleNo || '01').padStart(2, '0'), x + w * 0.012, y + inset);
+    ctx.fillRect(x + w * 0.012, y + inset + size * 1.08, w * 0.055, Math.max(1, w * 0.0016));
     ctx.restore();
   },
 
@@ -333,7 +341,9 @@ export const DECORATIONS = {
   },
 
   letterbox(ctx, g, p) {
-    // Cinema bars stay clear of the website line and the call to action.
+    // Cinema bars stay clear of the website line and the call to action. The
+    // studio lockup is printed *inside* the top bar (a "credit bar"), the way
+    // film posters carry the production company, so nothing is knocked out.
     const { x, y, w, h } = g.frame;
     ctx.fillStyle = 'rgba(0,0,0,0.92)';
     ctx.fillRect(x, y, w, h * 0.05);

@@ -92,9 +92,11 @@ export function buildScene({ style, occasion, format = 'ig_portrait', brand, ind
     : KICKERS[occasion.type] || KICKERS.custom;
   const kicker = kickerPool.filter(Boolean)[Math.abs((style.concept_no || index)) % Math.max(1, kickerPool.filter(Boolean).length)] || '';
 
+  // The strapline ends on a whole sentence where possible; the renderer shrinks
+  // the type to fit, so the poster never shows an ellipsis.
   const support = isService
-    ? truncate(occasion.summary || '', 118)
-    : truncate(occasion.description || '', 118);
+    ? firstSentence(occasion.summary || '', 140)
+    : firstSentence(occasion.description || '', 140);
 
   const bulletSource = isService ? safeArray(occasion.features) : [];
   const cover = safeArray(occasion.themes);
@@ -104,7 +106,13 @@ export function buildScene({ style, occasion, format = 'ig_portrait', brand, ind
 
   const bodyText = body || bullets.map((b) => truncate(b, 62)).join(' · ');
   const priceLine = isService ? occasion.price_label || occasion.promo || '' : occasion.local_name || '';
-  const ctaText = cta || (isService ? occasion.cta || `Explore ${short}` : 'Read your Rasi Palan free');
+  // The headline is the occasion; the strapline says what to do about it. A
+  // festival greeting therefore goes on the CTA, never as the headline (where
+  // it would simply repeat the title). Everything comes from the catalogue.
+  const greeting = isService ? '' : pickEnglishGreeting(occasion.greetings);
+  const ctaText = cta || (isService
+    ? occasion.cta || `Explore ${short}`
+    : greeting || 'Read your Rasi Palan free');
 
   return {
     version: 1,
@@ -129,6 +137,8 @@ export function buildScene({ style, occasion, format = 'ig_portrait', brand, ind
     cta: ctaText,
     website: website || (brand?.website || 'astrosivam.com').replace(/^https?:\/\//, '').replace(/\/$/, ''),
     hashtags: hashtags.slice(0, 6),
+    // The short proof points the layouts can print as a numbered strip. Always
+    // real catalogue facts (feature lines or festival themes), never invented.
     logo: { path: logoPath || brand?.logo_path || null, placement: spec.logo, opacity: 1 },
     artwork: { imagePath: null, prompt: null, provider: null, blend: spec.art ? 'procedural' : 'none', opacity: 0.95 },
     elements: [],
@@ -137,8 +147,36 @@ export function buildScene({ style, occasion, format = 'ig_portrait', brand, ind
   };
 }
 
+/** Trim to a whole-word prefix of at most `max` characters. */
+export function shorten(text, max) {
+  const clean = String(text).replace(/\s+/g, ' ').trim();
+  if (clean.length <= max) return clean;
+  const cut = clean.slice(0, max + 1);
+  const space = cut.lastIndexOf(' ');
+  return (space > max * 0.5 ? cut.slice(0, space) : clean.slice(0, max)).replace(/[\s,;:·-]+$/, '');
+}
+
 export function titleCase(s) {
   return String(s || '').replace(/\w\S*/g, (w) => w[0].toUpperCase() + w.slice(1).toLowerCase());
+}
+
+/** The English greeting from a catalogue entry (posters are English-only). */
+export function pickEnglishGreeting(greetings) {
+  const list = safeArray(greetings);
+  const english = list.find((g) => /^[\x20-\x7E]+$/.test(String(g)) && /[a-z]/i.test(String(g)));
+  return english || '';
+}
+
+/** The first complete sentence, trimmed to `max` characters without an ellipsis. */
+export function firstSentence(s, max = 140) {
+  const text = String(s || '').replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  const end = text.search(/[.!?](\s|$)/);
+  const sentence = end > 0 ? text.slice(0, end + 1) : text;
+  if (sentence.length <= max) return sentence;
+  const cut = sentence.slice(0, max);
+  const space = cut.lastIndexOf(' ');
+  return (space > max * 0.5 ? cut.slice(0, space) : cut).replace(/[\s,;:·-]+$/, '');
 }
 
 export function truncate(s, n) {

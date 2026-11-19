@@ -13,6 +13,16 @@ export const FAMILY_LABELS: Record<string, string> = {
   'abstract-artistic': 'Abstract Artistic',
 };
 
+/**
+ * Every slot the renderer understands. "credit-bar" only appears inside the
+ * cinematic bar decoration, "seal" strikes the logo as a medallion on the art.
+ */
+export const LOGO_PLACEMENTS = [
+  'top-center', 'top-left', 'top-right',
+  'bottom-center', 'bottom-left', 'bottom-right',
+  'badge', 'seal', 'credit-bar',
+];
+
 export const FORMAT_OPTIONS = [
   { key: 'ig_portrait', label: 'IG portrait', dims: '1080 × 1350' },
   { key: 'ig_square', label: 'IG square', dims: '1080 × 1080' },

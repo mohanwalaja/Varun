@@ -5,7 +5,7 @@ import { useSession } from '../App';
 import { TopBar, Loading, usePageTitle, Notice } from '../components/shell';
 import { useToast } from '../components/Toast';
 import { renderToDataUrl, renderToCanvas } from '../lib/render';
-import { FORMAT_OPTIONS } from '../lib/designs';
+import { FORMAT_OPTIONS, LOGO_PLACEMENTS } from '../lib/designs';
 import { FONT_FAMILIES } from '@shared/fonts.js';
 import {
   IconUndo, IconRedo, IconRefresh, IconDownload, IconUpload, IconType, IconPalette, IconImage,
@@ -408,7 +408,7 @@ export default function Editor() {
             <div className="field">
               <label>Logo placement</label>
               <select value={scene.logo.placement} onChange={(e) => commit((d) => { d.logo.placement = e.target.value; }, 'Logo placement')}>
-                {['top-center', 'top-left', 'bottom-center', 'bottom-left', 'badge'].map((p) => (
+                {LOGO_PLACEMENTS.map((p) => (
                   <option key={p} value={p}>{p.replace('-', ' ')}</option>
                 ))}
               </select>

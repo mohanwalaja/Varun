@@ -119,70 +119,210 @@ export function loadImage(src) {
 const LOGO_BOXES = {
   'top-center': (w, h) => ({ x: w / 2, y: h * 0.055, maxW: w * 0.26, maxH: h * 0.075, align: 'center' }),
   'top-left': (w, h) => ({ x: w * 0.075, y: h * 0.05, maxW: w * 0.22, maxH: h * 0.06, align: 'left' }),
+  'top-right': (w, h) => ({ x: w * 0.925, y: h * 0.05, maxW: w * 0.22, maxH: h * 0.06, align: 'right' }),
   'bottom-center': (w, h) => ({ x: w / 2, y: h * 0.9, maxW: w * 0.24, maxH: h * 0.065, align: 'center' }),
   'bottom-left': (w, h) => ({ x: w * 0.075, y: h * 0.9, maxW: w * 0.2, maxH: h * 0.058, align: 'left' }),
+  'bottom-right': (w, h) => ({ x: w * 0.925, y: h * 0.9, maxW: w * 0.2, maxH: h * 0.058, align: 'right' }),
   badge: (w, h) => ({ x: w / 2, y: h * 0.075, maxW: w * 0.2, maxH: h * 0.06, align: 'center', badge: true }),
+  // "seal": the logo is struck as a medallion inside the reserved art window.
+  seal: (w, h) => ({ x: w * 0.5, y: h * 0.055, maxW: w * 0.2, maxH: h * 0.055, align: 'center', seal: true }),
+  // Printer's mark inside the top cinema bar of the cinematic concepts.
+  'credit-bar': (w, h) => ({ x: w * 0.5, y: h * 0.026, maxW: w * 0.3, maxH: h * 0.044, align: 'center', creditBar: true }),
 };
+
+/** Perceived brightness of a #rrggbb colour, 0 (black) to 1 (white). */
+function luminance(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '#ffffff'));
+  if (!m) return 1;
+  const n = parseInt(m[1], 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => {
+    const s = v / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+const contrastRatio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+
+/**
+ * What is actually painted under a rectangle: mean luminance and how much it
+ * varies. Reading the canvas (rather than trusting the palette) is what makes
+ * the lockup legible on a photo, a dense kolam or a cinema bar alike.
+ */
+function sampleArea(ctx, rect) {
+  const x = Math.max(0, Math.floor(rect.x));
+  const y = Math.max(0, Math.floor(rect.y));
+  const w = Math.floor(rect.w);
+  const h = Math.floor(rect.h);
+  if (w < 2 || h < 2) return null;
+  try {
+    const data = ctx.getImageData(x, y, w, h).data;
+    let sum = 0;
+    let n = 0;
+    let min = 1;
+    let max = 0;
+    // Every 4th pixel is plenty for a luminance estimate and keeps this cheap
+    // on the 20 concurrent gallery canvases.
+    for (let i = 0; i < data.length; i += 16) {
+      const [r, g, b] = [data[i] / 255, data[i + 1] / 255, data[i + 2] / 255].map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+      const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      sum += l; n += 1; min = Math.min(min, l); max = Math.max(max, l);
+    }
+    return n ? { mean: sum / n, spread: max - min } : null;
+  } catch {
+    // A canvas that has drawn a cross-origin image is tainted and cannot be
+    // read; fall back to the palette decision below.
+    return null;
+  }
+}
+
+/** Baseline and horizontal anchor for the provisional wordmark in a slot. */
+function wordmarkAnchor(box, h, size) {
+  const align = box.align === 'right' ? 'right' : box.align === 'center' ? 'center' : 'left';
+  let y;
+  if (box.creditBar) y = h * 0.032;                    // centre of the cinema bar
+  else if (box.seal) y = h * 0.135;                    // hangs under the medallion
+  else if (box.badge) y = h * 0.108;                   // hangs under the badge
+  else if (box.y < h * 0.5) y = h * 0.045;             // top band
+  // Every layout prints the website line at ~0.955 of the height, so a bottom
+  // lockup goes below it, in the margin, instead of on top of it.
+  else y = h - (size || 20) * 0.85;
+  return { align, y };
+}
+
+/**
+ * Where the lockup will land, measured without drawing anything. Decorations
+ * use it to keep clear (the cinematic bar prints the lockup inside itself, so
+ * it must never be covered).
+ */
+function logoGeometry(scene, w, h) {
+  const box = (LOGO_BOXES[scene.logo?.placement] || LOGO_BOXES['bottom-center'])(w, h);
+  if (scene.logo?.path) {
+    return { x: box.x, y: box.y, w: box.maxW, h: box.maxH, slot: true };
+  }
+  const size = Math.max(11, h * 0.019);
+  const tw = measureWordmark(scene, size);
+  const { align, y } = wordmarkAnchor(box, h, size);
+  const x = align === 'right' ? box.x - tw : align === 'center' ? box.x - tw / 2 : box.x;
+  return { x: x - size * 0.5, y: y - size * 1.15, w: tw + size, h: size * 2.1 };
+}
+
+/** Width of the provisional wordmark at a given size, without a live context. */
+function measureWordmark(scene, size) {
+  const label = String(scene.brandName || 'ASTRO SIVAM');
+  // Cinzel uppercase runs close to 0.72em per glyph with 0.2em tracking.
+  return label.length * size * 0.72 + label.length * size * 0.2;
+}
 
 /**
  * Draw the official logo at its true aspect ratio (never stretched or redrawn).
  * If the studio has no logo file yet, a typeset wordmark is used and clearly
  * marked as a placeholder in the UI — no fake logo artwork is invented.
+ *
+ * Both branches measure the pixels underneath the lockup and add a plate only
+ * when the background would actually swallow it. That is why the same poster
+ * works on a marble page, a night sky and a sunrise gradient.
  */
 async function drawLogo(ctx, scene, palette, w, h) {
-  const spec = LOGO_BOXES[scene.logo?.placement] || LOGO_BOXES['bottom-center'];
-  const box = spec(w, h);
-  const y = box.y;
+  const box = (LOGO_BOXES[scene.logo?.placement] || LOGO_BOXES['bottom-center'])(w, h);
   const img = scene.logo?.path ? await loadImage(scene.logo.path) : null;
 
   if (img && img.width > 0) {
     const ratio = img.width / img.height;
     let dh = box.maxH;
     let dw = dh * ratio;
-    if (dw > box.maxW) {
-      dw = box.maxW;
-      dh = dw / ratio;
-    }
-    const x = box.align === 'center' ? box.x - dw / 2 : box.x;
+    if (dw > box.maxW) { dw = box.maxW; dh = dw / ratio; }
+    const x = box.align === 'center' ? box.x - dw / 2 : box.align === 'right' ? box.x - dw : box.x;
+    const y = box.y;
     ctx.save();
     ctx.globalAlpha = scene.logo?.opacity ?? 1;
-    if (box.badge) {
-      ctx.beginPath();
-      ctx.arc(box.x, y + dh / 2, Math.max(dw, dh) * 0.72, 0, Math.PI * 2);
-      ctx.fillStyle = rgba('#ffffff', 0.92);
+    if (box.seal) { ringPlate(ctx, box.x, y + dh / 2, Math.max(dw, dh) * 0.62, palette, w, 0.9, true); }
+    if (box.badge) { ringPlate(ctx, box.x, y + dh / 2, Math.max(dw, dh) * 0.72, palette, w, 0.92, false); }
+    const sample = sampleArea(ctx, { x: x - w * 0.014, y: y - dh * 0.26, w: dw + w * 0.028, h: dh * 1.52 });
+    if (box.creditBar || needsPlate(sample, true)) {
+      const plate = plateColour(sample, palette);
+      roundRect(ctx, x - w * 0.014, y - dh * 0.24, dw + w * 0.028, dh * 1.48, dh * 0.3);
+      ctx.fillStyle = plate.fill;
       ctx.fill();
-      ctx.strokeStyle = rgba(palette.accent, 0.85);
-      ctx.lineWidth = Math.max(1.5, w * 0.002);
-      ctx.stroke();
     }
     ctx.drawImage(img, x, y, dw, dh);
     ctx.restore();
     return { x, y, w: dw, h: dh };
   }
 
-  // Provisional wordmark, used only until the official logo file is supplied.
-  // It sits in the top-right corner (a clear zone in all twelve layouts) so it
-  // can never collide with the website line or the call to action.
   const size = Math.max(11, h * 0.019);
-  const label = scene.brandName || 'ASTRO SIVAM';
+  const label = String(scene.brandName || 'ASTRO SIVAM');
+  const tracking = size * 0.2;
+  const anchor = wordmarkAnchor(box, h, size);
   ctx.save();
   ctx.font = canvasFont('cinzel', size, 700);
-  ctx.fillStyle = rgba(palette.accent, 0.92);
-  const tw = measure(ctx, label, size * 0.2);
-  const wordX = w - w * 0.075 - tw;
-  const wordY = h * 0.062;
-  // A translucent lockup plate keeps the provisional wordmark readable on top
-  // of borders, kolams and cinema bars without hiding the artwork.
+  const tw = measure(ctx, label, tracking);
+  const wordX = anchor.align === 'right' ? box.x - tw : anchor.align === 'center' ? box.x - tw / 2 : box.x;
+  const wordY = anchor.y;
   const plateH = size * 2.1;
-  const plateX = wordX - size * 0.5;
-  const plateW = tw + size;
-  roundRect(ctx, plateX, wordY - size * 1.15, plateW, plateH, plateH / 2);
-  ctx.fillStyle = rgba(palette.bg1, 0.72);
-  ctx.fill();
-  ctx.fillStyle = rgba(palette.accent, 0.98);
-  drawTracked(ctx, label, wordX, wordY + size * 0.35, size * 0.2, 'left');
+  const plate = { x: wordX - size * 0.55, y: wordY - size * 1.2, w: tw + size * 1.1, h: plateH };
+  const sample = sampleArea(ctx, plate);
+  const onDark = sample ? sample.mean < 0.42 : luminance(palette.bg1) < 0.42;
+  const ink = onDark ? '#FFFFFF' : '#141414';
+  const inkLum = onDark ? 1 : 0.02;
+  const contrast = sample ? contrastRatio(inkLum, sample.mean) : 21;
+  const busy = sample ? sample.spread > 0.34 : false;
+  if (sample && (contrast < 4.5 || busy)) {
+    // A soft plate in the *opposite* tone guarantees contrast without hiding
+    // the design: it is a shade of the poster's own field, not a sticker.
+    roundRect(ctx, plate.x, plate.y, plate.w, plate.h, plateH / 2);
+    ctx.fillStyle = onDark ? 'rgba(8,9,12,0.72)' : 'rgba(255,253,248,0.78)';
+    ctx.fill();
+    ctx.strokeStyle = onDark ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.10)';
+    ctx.lineWidth = Math.max(1, w * 0.0012);
+    ctx.stroke();
+  }
+  ctx.fillStyle = rgba(ink, 0.96);
+  drawTracked(ctx, label, anchor.align === 'center' ? box.x : wordX, wordY + size * 0.35, tracking, anchor.align);
+  if (box.seal || box.badge) {
+    // Ring the slot so the lockup reads as an intentional seal on the artwork.
+    ctx.beginPath();
+    ctx.arc(box.x, wordY + size * 0.35 - size * 0.8, size * 2.4, 0, Math.PI * 2);
+    ctx.strokeStyle = rgba(onDark ? '#FFFFFF' : palette.accent, 0.42);
+    ctx.lineWidth = Math.max(1, w * 0.0013);
+    ctx.stroke();
+  }
   ctx.restore();
-  return { x: wordX, y: wordY, w: tw, h: size, wordmark: true };
+  return { x: wordX, y: wordY, w: tw, h: size, wordmark: true, plate: sample && (contrast < 4.5 || busy) ? plate : null };
+}
+
+/** Whether a slot needs a contrasting plate to stay legible. */
+function needsPlate(sample, isImage) {
+  if (!sample) return true;
+  const light = contrastRatio(0.9, sample.mean);
+  const dark = contrastRatio(0.05, sample.mean);
+  return Math.max(light, dark) < (isImage ? 2.4 : 3) || sample.spread > 0.34;
+}
+
+/** Plate colour for an image lockup: the tone that the sample is *not*. */
+function plateColour(sample, palette) {
+  if (!sample) return { fill: rgba(palette.bg1, 0.9) };
+  if (sample.mean > 0.45) return { fill: 'rgba(255,253,248,0.88)' };
+  return { fill: 'rgba(8,9,12,0.66)' };
+}
+
+/** Concentric ring used by the seal and badge lockups. */
+function ringPlate(ctx, cx, cy, r, palette, w, alpha, dashed) {
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fillStyle = rgba(palette.bg1, alpha);
+  ctx.fill();
+  ctx.strokeStyle = rgba(palette.accent, 0.8);
+  ctx.lineWidth = Math.max(1.2, w * 0.0018);
+  ctx.stroke();
+  if (dashed) {
+    ctx.setLineDash?.([w * 0.006, w * 0.006]);
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 1.16, 0, Math.PI * 2);
+    ctx.strokeStyle = rgba(palette.accent, 0.42);
+    ctx.stroke();
+    ctx.setLineDash?.([]);
+  }
 }
 
 // ── Ghost context ───────────────────────────────────────────────────────────
@@ -295,16 +435,18 @@ export async function renderScene(ctx, scene, size, opts = {}) {
     ctx.restore();
   }
 
-  // 4. decorative layer (frames, ornaments, rules) behind the copy and logo
+  // 4. decorative layer (frames, ornaments, rules) behind the copy and logo.
+  //    The logo box is part of the guide so a decoration can keep clear of it.
+  const logoBox = logoGeometry(scene, w, h);
   ctx.save();
-  paintDecorations(ctx, spec.deco, { ...guide, rnd, scene: { ...scene, styleNo: String((scene.styleNo || 1)).padStart(2, '0'), bullets: scene.bulletList || [] } }, palette);
+  paintDecorations(ctx, spec.deco, { ...guide, logoBox, rnd, scene: { ...scene, styleNo: String((scene.styleNo || 1)).padStart(2, '0'), bullets: scene.bulletList || [] } }, palette);
   ctx.restore();
 
   // 5. type
   paintLayout(ctx, spec.layout, scene, spec, palette, w, h);
 
   // 6. official logo
-  const logoBox = opts.withLogo === false ? null : await drawLogo(ctx, scene, palette, w, h);
+  const drawnLogo = opts.withLogo === false ? null : await drawLogo(ctx, scene, palette, w, h);
 
   // 7. user-added elements (poster editor: extra text/stickers)
   for (const el of scene.elements || []) {
@@ -348,7 +490,7 @@ export async function renderScene(ctx, scene, size, opts = {}) {
   }
 
   ctx.restore();
-  return { guide, logoBox };
+  return { guide, logoBox: drawnLogo };
 }
 
 /** Render to an offscreen canvas and return it (for previews and exports). */
