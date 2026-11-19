@@ -1,0 +1,20 @@
+node_modules/
+dist/
+.env
+.env.local
+# Database, WAL files and the generated bootstrap password never leave the host.
+data/*
+!data/.gitkeep
+public/uploads/*
+!public/uploads/.gitkeep
+public/brand/*.png
+public/brand/*.jpg
+public/brand/*.webp
+public/fonts/*.woff2
+!public/brand/.gitkeep
+!.gitignore
+*.log
+.DS_Store
+
+# Generated proof sheets (regenerate with: node server/scripts/proof-sheet.mjs)
+artifacts/
