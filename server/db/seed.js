@@ -82,7 +82,16 @@ export async function seedDatabase({ quiet = false } = {}) {
       sort_order: f.sort_order ?? 100,
       created_at: nowIso(),
     });
-    for (const d of f.dates || []) {
+    // A festival's own calendar_date is a real, dated entry even when the seed
+    // lists no `dates` array. Without this row the entry was invisible to the
+    // year calendar and the scheduler, which read festival_dates only.
+    const years = new Map();
+    for (const d of f.dates || []) years.set(String(d.year), d);
+    if (f.calendar_date) {
+      const year = String(f.calendar_date).slice(0, 4);
+      if (!years.has(year)) years.set(year, { year: Number(year), date: f.calendar_date, source: 'Seeded from the festival calendar' });
+    }
+    for (const d of years.values()) {
       await insert('festival_dates', {
         festival_id: id,
         year: d.year,

@@ -349,3 +349,47 @@ test('a CTA is always legible on its own fill', async () => {
   const cta = rec.texts.find((t) => t.text.includes('Happy Pongal'));
   assert.ok(cta, 'the CTA label was not drawn');
 });
+
+test('every dated festival reachable in the calendar has a festival_dates row', async () => {
+  // The calendar and the scheduler read festival_dates only. A seed entry that
+  // carried just `calendar_date` used to be invisible in both. This runs against
+  // a fresh database: the config module is loaded once per process, so the file
+  // is taken from config rather than from the environment at test time.
+  const { migrate, ensureAdminBootstrap } = await import('../db/migrate.js');
+  const { seedDatabase } = await import('../db/seed.js');
+  const { DatabaseSync } = await import('node:sqlite');
+  const fs = await import('node:fs');
+  const { config } = await import('../config.js');
+  const file = config.database.sqliteFile;
+  const existed = fs.existsSync(file);
+  try {
+    await migrate({ silent: true });
+    await seedDatabase({ quiet: true });
+    await ensureAdminBootstrap();
+    const db = new DatabaseSync(file);
+    // Entries that recur within a year (twice-monthly Pradosham, the monthly
+    // full/new moon, muhurtham-chosen pujas) cannot carry one date, so they are
+    // excluded by name-independent rule text.
+    const orphans = db.prepare(`
+      SELECT f.name FROM festivals f
+      WHERE f.is_active = 1 AND f.month IS NOT NULL
+        AND COALESCE(f.date_rule, '') NOT LIKE '%every lunar month%'
+        AND COALESCE(f.date_rule, '') NOT LIKE '%each lunar month%'
+        AND COALESCE(f.date_rule, '') NOT LIKE '%muhurtham / temple schedule%'
+        AND NOT EXISTS (SELECT 1 FROM festival_dates fd WHERE fd.festival_id = f.id)
+    `).all();
+    const withCalendarDate = db.prepare(`
+      SELECT f.name FROM festivals f
+      WHERE f.calendar_date IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM festival_dates fd
+                        WHERE fd.festival_id = f.id AND fd.year = CAST(substr(f.calendar_date, 1, 4) AS INTEGER))
+    `).all();
+    const dated = db.prepare('SELECT COUNT(*) AS c FROM festival_dates').get().c;
+    db.close();
+    assert.deepEqual(orphans.map((o) => o.name), [], 'dated festivals missing calendar rows');
+    assert.deepEqual(withCalendarDate.map((o) => o.name), [], 'festivals whose own date was not indexed');
+    assert.ok(dated >= 94, `expected at least 94 dated entries, found ${dated}`);
+  } finally {
+    if (!existed) fs.rmSync(file, { force: true });
+  }
+});
