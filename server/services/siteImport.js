@@ -102,11 +102,14 @@ function clean(text) {
 
 function parseMoney(text) {
   if (!text) return { usd: null, inr: null, label: null };
-  const usdMatch = text.match(/US\$\s*([\d,]+(?:\.\d+)?)/i);
+  const usdMatch = text.match(/(?:US\$|USD\s*)\s*([\d,]+(?:\.\d+)?)/i);
   const inrMatch = text.match(/(?:₹|INR)\s*([\d,]+(?:\.\d+)?)/i);
   const num = (s) => (s ? Number(String(s).replace(/,/g, '')) : null);
-  let label = clean(text);
-  if (!label) label = null;
+  // The visible price phrase only: "from US$ 5", "US$ 5 (₹470)". Never the whole
+  // card, which would put a paragraph in the price column of the catalogue.
+  const phrase = text.match(/(?:from\s+)?(?:US\$|USD)\s*[\d,]+(?:\.\d+)?(?:\s*[·,]?\s*\(?₹\s*[\d,]+(?:\.\d+)?\)?)?/i)
+    || text.match(/(?:₹|INR)\s*[\d,]+(?:\.\d+)?/i);
+  const label = phrase ? clean(phrase[0]).replace(/^from\s+US\$/i, 'from US$') : null;
   return { usd: num(usdMatch?.[1]), inr: num(inrMatch?.[1]), label };
 }
 
@@ -218,10 +221,13 @@ export async function importLogo(candidates) {
 /** Parse a service card from the /services listing page. */
 function parseServiceCards($) {
   const cards = [];
-  $('h3').each((_, el) => {
+  // Real marketing pages title their cards with h2 as often as h3, so both are
+  // scanned. A card is recognised by its content, not by its tag.
+  $('h2, h3').each((_, el) => {
     const $h = $(el);
     const name = clean($h.text());
     if (!name || name.length > 120) return;
+    if (/^(our|all)\s+services?$/i.test(name)) return;
     // The card body is the containing block around the heading.
     let $scope = $h.parent();
     for (let i = 0; i < 4; i += 1) {
@@ -229,7 +235,17 @@ function parseServiceCards($) {
       if (!$scope.parent().length) break;
       $scope = $scope.parent();
     }
-    const text = clean($scope.text());
+    // Climb to the nearest block that reads like a single card. Without the
+    // tightness floor the walk reached <section> and every card inherited the
+    // whole grid's copy and price.
+    let text = '';
+    for (let i = 0; i < 4; i += 1) {
+      text = clean($scope.text());
+      const otherHeadings = $scope.find('h2, h3').length;
+      if (text.length <= 700 && otherHeadings <= 1) break;
+      if (!$scope.parent().length) break;
+      $scope = $scope.parent();
+    }
     const link = $scope.find('a[href]').map((_, a) => absUrl($(a).attr('href'))).get().find((u) => u && /astrosivam\.com/.test(u));
     const eyebrow = clean($scope.find('h3').first().prev().text()) || null;
     const listItems = $scope
@@ -344,7 +360,14 @@ export async function runSiteImport({ mode = 'auto', userId = null, siteUrl = co
     const servicesHtml = await fetchText(servicesUrl);
     report.pages.push({ url: servicesUrl, ok: true, bytes: servicesHtml.length });
     const $services = cheerio.load(servicesHtml);
-    const cards = parseServiceCards($services);
+    let cards = parseServiceCards($services);
+    if (!cards.length) {
+      // Some deployments render the service grid on the home page only; the
+      // listing URL then carries no cards. Fall back rather than reporting an
+      // import that found nothing.
+      cards = parseServiceCards($home);
+      if (cards.length) report.warnings.push('Service cards were read from the home page: the services listing rendered none.');
+    }
 
     // 3. Detail pages for each unique service path
     const detailPaths = new Set();
@@ -524,9 +547,25 @@ function mergePlans(seedPlans, sitePrices) {
 }
 
 function extractAddress($) {
+  // Prefer a real postal block: <address>, schema.org PostalAddress, or an
+  // element whose text reads like one. The old version ran a greedy regex over
+  // the whole body and swallowed the e-mail address that followed the street.
+  const candidates = [];
+  $('address').each((_, el) => candidates.push($(el).text()));
+  $('[itemprop="address"], [class*="address" i], [id*="address" i]').each((_, el) => candidates.push($(el).text()));
   const body = $('body').text().replace(/\s+/g, ' ');
-  const m = body.match(/No\s*\d+[^.]{10,180}PIN\s*\d{6}[^.]{0,80}/i);
-  if (m) return clean(m[0]);
+  const pin = body.match(/(?:No\.?\s*\d+[^|]{10,220}?PIN\s*\d{6}[^|]{0,60}(?:India|Tamil Nadu)?)/i);
+  if (pin) candidates.push(pin[0]);
+  for (const raw of candidates) {
+    const text = clean(String(raw || ''))
+      // Stop at an e-mail, a phone number or a social handle: those are
+      // separate fields and must not be glued onto the street address.
+      .split(/\s+(?=[\w.+-]+@[\w-]+\.[\w.]+)/)[0]
+      .split(/\s+(?=\+?\d[\d\s-]{7,}\d)/)[0]
+      .replace(/^address\s*/i, '')
+      .trim();
+    if (text.length >= 12 && /\d/.test(text)) return text;
+  }
   return null;
 }
 

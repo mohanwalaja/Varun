@@ -59,6 +59,14 @@ colours and typography. The importer only ever writes values it actually found; 
 cannot read is left untouched and the run is recorded in `import_runs` with a report.
 
 * It never writes to astrosivam.com — all requests are GETs.
+* The sandbox this was built in cannot complete a TLS handshake with
+  astrosivam.com, so the extraction is verified end to end against a local
+  fixture shaped like the live pages (`server/tests/importer.test.js`). That run
+  drove four real fixes: service cards titled with `<h2>` were ignored, a card
+  could inherit the whole grid's copy and price, the price column took a
+  paragraph instead of the price phrase, and the postal address absorbed the
+  e-mail address that followed it. On a host with normal network access,
+  **Admin Settings → Refresh website** performs the real import.
 * A failed fetch leaves the existing catalogue byte-identical (covered by a test).
 * A logo is only stored when the site serves one. Until the original file is available the
   posters use a small typeset wordmark, and the dashboard says so — no logo is fabricated.
@@ -164,7 +172,7 @@ data/                 SQLite database (git-ignored) + bootstrap credentials
 | `npm run dev` / `npm run web` | Just the API / just the Vite server. |
 | `npm run build` + `npm start` | Production build, then serve API and SPA from one origin. |
 | `npm run import:site` | Refresh the catalogue from astrosivam.com. |
-| `npm test` | 29 API + renderer tests against a throw-away database. |
+| `npm test` | 40 tests: API, renderer, auth/crypto and website-importer suites, against a throw-away database. |
 | `npm run proofs` | Render all 50 concepts to `artifacts/proofs/` for visual review. |
 | `npm run check:posters` | Report text collisions and off-canvas text across all concepts. |
 | `node server/tests/ui/routes.mjs` | Render every page in a DOM emulator against a running server. |
