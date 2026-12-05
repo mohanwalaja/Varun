@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Thirai</string>
+
+    <!-- Bottom navigation -->
+    <string name="nav_library">Library</string>
+    <string name="nav_search">Search</string>
+    <string name="nav_downloads">Downloads</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Downloads -->
+    <string name="download_channel_name">Movie downloads</string>
+    <string name="download_channel_description">Progress for films downloading for offline viewing</string>
+    <string name="download_notifications">Download notifications</string>
+
+    <!-- Playback -->
+    <string name="playback_channel_name">Playback</string>
+    <string name="playback_channel_description">Shown while a film is playing in the background</string>
+
+    <!-- Legal -->
+    <string name="legal_body">Thirai only plays films that are legal to stream and download for free — public-domain and openly licensed titles. Streaming or downloading anything else requires a licence from its rights holder.
+
+Thirai has no advertisements, no trackers and no sign-in. Films stream over HTTPS from the Internet Archive, a non-profit digital library, and can be saved for offline viewing on your device.</string>
+</resources>

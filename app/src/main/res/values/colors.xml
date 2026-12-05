@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- A warm, cinema-poster palette: deep maroon, gold, soft ivory. -->
+    <color name="bg">#FF120F1A</color>
+    <color name="surface">#FF1E1930</color>
+    <color name="surface_high">#FF2A2340</color>
+    <color name="accent">#FFF2B632</color>
+    <color name="accent_deep">#FF7A1F2B</color>
+    <color name="on_bg">#FFF6EFE3</color>
+    <color name="on_bg_muted">#FFA79FB8</color>
+    <color name="launcher_bg">#FF120F1A</color>
+</resources>
