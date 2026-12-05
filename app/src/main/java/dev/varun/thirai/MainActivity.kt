@@ -26,6 +26,7 @@ import dev.varun.thirai.settings.ThiraiSettings
 import dev.varun.thirai.ui.PosterCard
 import dev.varun.thirai.ui.Ui
 import dev.varun.thirai.model.Film
+import dev.varun.thirai.model.Genre
 
 /**
  * The whole app shell: a Library tab with the film grid, a Search tab, a
@@ -216,7 +217,7 @@ class MainActivity : ComponentActivity() {
         }
         chipRow.addView(Ui.chip(this, "All", genre.isEmpty()) { genre = ""; showLibrary() })
         for (g in FilmCatalog.films.flatMap { it.genres }.distinct().sorted()) {
-            if (g == dev.varun.thirai.model.Genre.SHORT_FILM) continue
+            if (g == Genre.SHORT_FILM) continue
             chipRow.addView(Ui.chip(this, g, genre == g) { genre = g; showLibrary() })
         }
         chips.addView(chipRow)
