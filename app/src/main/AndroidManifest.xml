@@ -14,6 +14,10 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Media3's PlatformScheduler re-arms queued downloads after a reboot, so
+         a queue survives the phone restarting overnight. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
     <application
         android:name=".ThiraiApp"
         android:allowBackup="true"
@@ -57,14 +61,25 @@
         <!-- Offline downloads: continues in the background with progress
              notifications and survives the app being swiped away. -->
         <service
-            android:name=".download.DownloadService"
+            android:name=".download.ThiraiDownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
-        <!-- Restarts pending downloads when Wi-Fi comes back (API 26+). -->
+        <!-- Required by Media3's PlatformScheduler (used for "download only on
+             Wi-Fi"): it re-queues the job when the requirements are met. -->
+        <service
+            android:name="androidx.media3.exoplayer.scheduler.PlatformScheduler$PlatformSchedulerService"
+            android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- Restarts queued downloads when Wi-Fi comes back. -->
         <receiver
             android:name=".download.DownloadRestartReceiver"
-            android:exported="false" />
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.net.conn.CONNECTIVITY_CHANGE" />
+            </intent-filter>
+        </receiver>
 
     </application>
 </manifest>

@@ -199,7 +199,10 @@ class PlayerActivity : androidx.activity.ComponentActivity() {
     }
 
     private fun startPlayback(player: MediaController, film: Film) {
-        val item = PlaybackService.mediaItemFor(film)
+        val savedRendition = runCatching {
+            dev.varun.thirai.download.DownloadRepository(this).completedRendition(film)
+        }.getOrNull()
+        val item = PlaybackService.mediaItemFor(film, savedRendition)
         val current = player.currentMediaItem
         if (current == null || current.mediaId != item.mediaId) {
             player.setMediaItem(item)

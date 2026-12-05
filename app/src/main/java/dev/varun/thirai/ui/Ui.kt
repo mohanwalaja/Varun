@@ -110,6 +110,18 @@ object Ui {
         ).also { it.marginEnd = dp(context, 8) }
     }
 
+    /** Re-styles a chip in place without recreating it (quality picker). */
+    fun setChipSelected(chip: TextView, selected: Boolean) {
+        val context = chip.context
+        chip.setTextColor(if (selected) BG else ON_BG_MUTED)
+        chip.background = rounded(
+            if (selected) ACCENT else SURFACE,
+            40,
+            context,
+            strokeColor = if (selected) ACCENT else SURFACE_HIGH,
+        )
+    }
+
     /** A filled action button. */
     fun button(
         context: Context,

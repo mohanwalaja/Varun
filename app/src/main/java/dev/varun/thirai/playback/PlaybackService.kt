@@ -110,8 +110,18 @@ class PlaybackService : MediaSessionService() {
     companion object {
         const val FILM_ID_PREFIX = "film:"
 
-        /** Builds the MediaItem for a film that the session and UI both use. */
-        fun mediaItemFor(film: dev.varun.thirai.model.Film): MediaItem {
+        /**
+         * Builds the MediaItem for a film that the session and UI both use.
+         *
+         * When the user saved a specific quality offline (say 480p to save
+         * space) the player streams from that file's cache key, so playback is
+         * the copy they chose. Media3 serves byte ranges straight out of the
+         * cache when the download is complete, without touching the network.
+         */
+        fun mediaItemFor(
+            film: dev.varun.thirai.model.Film,
+            offlineRendition: dev.varun.thirai.model.Rendition? = null,
+        ): MediaItem {
             val metadata = androidx.media3.common.MediaMetadata.Builder()
                 .setTitle(film.title)
                 .setArtist("${film.director} · ${film.year}")
@@ -119,9 +129,10 @@ class PlaybackService : MediaSessionService() {
                 .setIsBrowsable(false)
                 .setIsPlayable(true)
                 .build()
+            val rendition = offlineRendition ?: film.best
             return MediaItem.Builder()
                 .setMediaId(FILM_ID_PREFIX + film.id)
-                .setUri(FilmCatalog.streamUrl(film))
+                .setUri(FilmCatalog.streamUrl(film, rendition))
                 .setMediaMetadata(metadata)
                 .build()
         }

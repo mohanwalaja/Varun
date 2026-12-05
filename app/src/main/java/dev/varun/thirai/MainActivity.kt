@@ -27,6 +27,7 @@ import dev.varun.thirai.ui.PosterCard
 import dev.varun.thirai.ui.Ui
 import dev.varun.thirai.model.Film
 import dev.varun.thirai.model.Genre
+import dev.varun.thirai.model.Rendition
 
 /**
  * The whole app shell: a Library tab with the film grid, a Search tab, a
@@ -452,7 +453,8 @@ class MainActivity : ComponentActivity() {
         box.addView(top)
         box.addView(Ui.text(
             this,
-            "${entry.film.year} · ${DownloadRepository.bytesToText(download.bytesDownloaded)} of " +
+            "${entry.film.year} · ${entry.rendition.label} · " +
+                "${DownloadRepository.bytesToText(download.bytesDownloaded)} of " +
                 "${DownloadRepository.bytesToText(download.contentLength)}",
             11f,
             Ui.ON_BG_MUTED,
@@ -480,7 +482,7 @@ class MainActivity : ComponentActivity() {
             it.layoutParams = LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 10), 0)
         })
         actions.addView(Ui.button(this, "Remove", filled = false, color = Ui.DANGER) {
-            downloads.remove(entry.film)
+            downloads.remove(entry.film, entry.rendition)
             refreshCurrentTab()
         })
         box.addView(actions)
@@ -636,7 +638,6 @@ class MainActivity : ComponentActivity() {
     // ---------------------------------------------------------------------
 
     private fun openDetails(film: Film) {
-        val download = downloads.downloadOf(film)
         val sheet = Ui.column(this).apply {
             setPadding(Ui.dp(this@MainActivity, 22), Ui.dp(this@MainActivity, 20),
                 Ui.dp(this@MainActivity, 22), Ui.dp(this@MainActivity, 18))
@@ -654,26 +655,56 @@ class MainActivity : ComponentActivity() {
         sheet.addView(Ui.spacer(this, 4))
         sheet.addView(Ui.text(this, film.sourceUrl, 10f, Ui.ON_BG_MUTED))
         sheet.addView(Ui.spacer(this, 16))
+
+        // Quality picker. Only files the host actually publishes are listed,
+        // with their real byte sizes, so "480p" is never a guess.
+        val stored = downloads.completedRendition(film)
+        var selected = stored ?: film.best
+        sheet.addView(Ui.tinyLabel(this, "QUALITY", Ui.ON_BG_MUTED))
+        sheet.addView(Ui.spacer(this, 6))
+        val qualityRow = Ui.row(this)
+        sheet.addView(qualityRow)
+
+        sheet.addView(Ui.spacer(this, 16))
         val actions = Ui.row(this)
         actions.addView(Ui.button(this, "▶  Play") { play(film) })
         actions.addView(View(this).also {
             it.layoutParams = LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 10), 0)
         })
-        val completed = download?.state == androidx.media3.exoplayer.offline.Download.STATE_COMPLETED
-        actions.addView(Ui.button(
+        val downloadButton = Ui.button(
             this,
-            if (completed) "✓ Saved offline" else "⤓ Download (${DownloadRepository.bytesToText(film.sizeBytes)})",
+            downloadLabel(film, selected),
             filled = false,
-        ) {
-            if (!completed) {
-                downloads.enqueue(film, settings.allowMobileData)
-                refreshCurrentTab()
-            }
-        })
+        ) { queueDownload(film, selected) }
+        actions.addView(downloadButton)
         sheet.addView(actions)
-        if (download != null) {
+
+        val chips = mutableListOf<Pair<Rendition, TextView>>()
+        for (rendition in film.allRenditions) {
+            val hasIt = downloads.downloadOf(film, rendition)?.state ==
+                androidx.media3.exoplayer.offline.Download.STATE_COMPLETED
+            val chip = Ui.chip(
+                this,
+                "${rendition.label} · ${DownloadRepository.bytesToText(rendition.sizeBytes)}" +
+                    if (hasIt) " ✓" else "",
+                selected = rendition == selected,
+            ) {}
+            chip.setOnClickListener {
+                selected = rendition
+                for ((r, view) in chips) Ui.setChipSelected(view, r == selected)
+                downloadButton.text = downloadLabel(film, selected)
+            }
+            chips += rendition to chip
+            qualityRow.addView(chip)
+            qualityRow.addView(View(this).also {
+                it.layoutParams = LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 8), 0)
+            })
+        }
+
+        val progress = downloads.downloadOf(film)
+        if (progress != null && progress.state != androidx.media3.exoplayer.offline.Download.STATE_COMPLETED) {
             sheet.addView(Ui.spacer(this, 10))
-            sheet.addView(Ui.text(this, DownloadRepository.progressText(download), 11f, Ui.ON_BG_MUTED))
+            sheet.addView(Ui.text(this, DownloadRepository.progressText(progress), 11f, Ui.ON_BG_MUTED))
         }
 
         val dialog = android.app.Dialog(this).apply {
@@ -686,6 +717,33 @@ class MainActivity : ComponentActivity() {
             setGravity(Gravity.BOTTOM)
         }
         dialog.show()
+    }
+
+    private fun downloadLabel(film: Film, rendition: Rendition): String {
+        val state = downloads.downloadOf(film, rendition)?.state
+        return when (state) {
+            androidx.media3.exoplayer.offline.Download.STATE_COMPLETED -> "✓ Saved offline"
+            androidx.media3.exoplayer.offline.Download.STATE_DOWNLOADING,
+            androidx.media3.exoplayer.offline.Download.STATE_QUEUED,
+            androidx.media3.exoplayer.offline.Download.STATE_STOPPED,
+            -> "Downloading · ${rendition.label}"
+            else -> "⤓ Save ${rendition.label} (${DownloadRepository.bytesToText(rendition.sizeBytes)})"
+        }
+    }
+
+    private fun queueDownload(film: Film, rendition: Rendition) {
+        val state = downloads.downloadOf(film, rendition)?.state
+        if (state == androidx.media3.exoplayer.offline.Download.STATE_COMPLETED) {
+            toast("Already saved offline at ${rendition.label}")
+            return
+        }
+        downloads.enqueue(film, rendition, settings.allowMobileData)
+        toast("Saving ${film.title} · ${rendition.label}")
+        refreshCurrentTab()
+    }
+
+    private fun toast(message: String) {
+        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show()
     }
 
     private fun showWelcome() {

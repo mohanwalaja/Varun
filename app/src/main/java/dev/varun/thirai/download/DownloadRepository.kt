@@ -10,7 +10,7 @@ import androidx.media3.exoplayer.scheduler.Requirements
 import dev.varun.thirai.catalog.FilmCatalog
 import dev.varun.thirai.media.MediaStore
 import dev.varun.thirai.model.Film
-import java.io.IOException
+import dev.varun.thirai.model.Rendition
 
 /**
  * The single place the UI talks to for offline downloads.
@@ -38,11 +38,27 @@ class DownloadRepository(private val context: Context) {
         return out
     }
 
-    fun downloadOf(film: Film): Download? =
-        runCatching { manager.downloadIndex.getDownload(downloadId(film)) }.getOrNull()
+    fun downloadOf(film: Film): Download? = downloadOf(film, film.best)
 
-    fun isDownloaded(film: Film): Boolean =
-        downloadOf(film)?.state == Download.STATE_COMPLETED
+    /** The download for one specific rendition, if the user queued that one. */
+    fun downloadOf(film: Film, rendition: Rendition): Download? =
+        runCatching { manager.downloadIndex.getDownload(downloadId(film, rendition)) }.getOrNull()
+
+    fun isDownloaded(film: Film): Boolean = completedRendition(film) != null
+
+    /**
+     * The rendition of [film] that is fully on disk, if any. The user may have
+     * chosen 480p to save space, so every rendition is checked rather than
+     * assuming the best one.
+     */
+    fun completedRendition(film: Film): Rendition? =
+        film.allRenditions.firstOrNull { downloadOf(film, it)?.state == Download.STATE_COMPLETED }
+
+    /** Every stored copy of [film], best quality first. */
+    fun allDownloadsOf(film: Film): List<Pair<Rendition, Download>> =
+        film.allRenditions.mapNotNull { rendition ->
+            downloadOf(film, rendition)?.let { rendition to it }
+        }
 
     /**
      * Queues [film] for offline download.
@@ -52,12 +68,16 @@ class DownloadRepository(private val context: Context) {
      * metadata is carried in the request's `data` field so the service can
      * name its notifications without touching the UI.
      */
-    fun enqueue(film: Film, allowMobileData: Boolean = false) {
-        val request = DownloadRequest.Builder(downloadId(film), filmStreamUri(film))
+    fun enqueue(
+        film: Film,
+        rendition: Rendition = film.best,
+        allowMobileData: Boolean = false,
+    ) {
+        val request = DownloadRequest.Builder(downloadId(film, rendition), filmStreamUri(film, rendition))
             .setMimeType("video/mp4")
             .setData(film.title.toByteArray(Charsets.UTF_8))
             .build()
-        DownloadTitles.put(context, request.id, film.title)
+        DownloadTitles.put(context, request.id, "${film.title} · ${rendition.label}")
         DownloadService.sendAddDownload(
             context,
             ThiraiDownloadService::class.java,
@@ -72,14 +92,23 @@ class DownloadRepository(private val context: Context) {
         )
     }
 
-    fun remove(film: Film) {
+    fun remove(film: Film, rendition: Rendition = film.best) {
+        removeById(downloadId(film, rendition))
+    }
+
+    /** Removes every stored rendition of [film]. */
+    fun removeAllOf(film: Film) {
+        for ((rendition, _) in allDownloadsOf(film)) removeById(downloadId(film, rendition))
+    }
+
+    private fun removeById(id: String) {
         DownloadService.sendRemoveDownload(
             context,
             ThiraiDownloadService::class.java,
-            downloadId(film),
+            id,
             /* foreground= */ false,
         )
-        DownloadTitles.remove(context, downloadId(film))
+        DownloadTitles.remove(context, id)
     }
 
     fun removeAll() {
@@ -136,6 +165,7 @@ class DownloadRepository(private val context: Context) {
     /** What the Downloads screen shows: a download plus the film it belongs to. */
     data class Entry(
         val film: Film,
+        val rendition: Rendition,
         val download: Download,
         val title: String,
     )
@@ -149,7 +179,10 @@ class DownloadRepository(private val context: Context) {
                 val download = c.download
                 val filmId = filmIdOf(download.request.id) ?: continue
                 val film = films[filmId] ?: continue
-                out += Entry(film, download, film.title)
+                val rendition = film.allRenditions
+                    .firstOrNull { it.fileName == renditionFileOf(download.request.id) }
+                    ?: film.best
+                out += Entry(film, rendition, download, "${film.title} · ${rendition.label}")
             }
         }
         return out.sortedByDescending { it.download.startTimeMs }
@@ -179,12 +212,28 @@ class DownloadRepository(private val context: Context) {
     companion object {
         private const val PREFIX = "film:"
 
-        fun downloadId(film: Film): String = PREFIX + film.id
+        fun downloadId(film: Film): String = downloadId(film, film.best)
 
-        fun filmIdOf(downloadId: String): String? =
-            if (downloadId.startsWith(PREFIX)) downloadId.removePrefix(PREFIX) else null
+        /**
+         * `film:<filmId>@<fileName>` keeps the film id readable (badges and the
+         * Downloads list resolve it without a lookup table) while letting one
+         * film be stored at more than one quality.
+         */
+        fun downloadId(film: Film, rendition: Rendition): String =
+            "$PREFIX${film.id}@${rendition.fileName}"
 
-        fun filmStreamUri(film: Film) = android.net.Uri.parse(FilmCatalog.streamUrl(film))
+        fun filmIdOf(downloadId: String): String? {
+            if (!downloadId.startsWith(PREFIX)) return null
+            return downloadId.removePrefix(PREFIX).substringBeforeLast('@')
+        }
+
+        fun renditionFileOf(downloadId: String): String? =
+            if (downloadId.contains('@')) downloadId.substringAfterLast('@') else null
+
+        fun filmStreamUri(film: Film): android.net.Uri = filmStreamUri(film, film.best)
+
+        fun filmStreamUri(film: Film, rendition: Rendition) =
+            android.net.Uri.parse(FilmCatalog.streamUrl(film, rendition))
 
         /**
          * Human readable reason for a failed download. Media3 1.4 exposes two

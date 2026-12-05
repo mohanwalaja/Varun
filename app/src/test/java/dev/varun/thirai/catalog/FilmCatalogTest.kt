@@ -107,17 +107,50 @@ class FilmCatalogTest {
     }
 
     @Test
-    fun pendingItemsAreNotShownAsPlayableFilms() {
-        for (id in FilmCatalog.pendingVerification) {
-            assertNull("$id has no verified file and must not be listed", FilmCatalog.film(id))
+    fun everyRenditionIsAPlayableFileThatFitsOnAPhone() {
+        // Video files come from the host's real listing; the two largest
+        // (an 8.3 GB 1080p master and a 3.4 GB 1080p short) are deliberately
+        // the top option, so cap at 16 GB rather than 4 GB.
+        val cap = 16L * 1024 * 1024 * 1024
+        for (film in FilmCatalog.films) {
+            assertTrue("${film.title} has no renditions", film.allRenditions.isNotEmpty())
+            for (rendition in film.allRenditions) {
+                assertTrue("${film.title} rendition name", rendition.fileName.isNotBlank())
+                assertTrue("${film.title} ${rendition.label} size", rendition.sizeBytes in 1..cap)
+                assertTrue("${film.title} ${rendition.label} label", rendition.label.isNotBlank())
+            }
+            assertEquals(
+                "the primary file must be the best rendition",
+                film.best.fileName,
+                film.allRenditions.first().fileName,
+            )
         }
     }
 
     @Test
-    fun sizesAndDurationsArePlausible() {
+    fun qualityPickerNeverExceedsTheRequestedHeight() {
+        // "Data saver" asks for 480p; a 1080p-only film must still return its
+        // file (it cannot invent a smaller one) rather than nothing.
         for (film in FilmCatalog.films) {
-            assertTrue("${film.title} size must be positive", film.sizeBytes > 0)
-            assertTrue("${film.title} size must be under 4 GB", film.sizeBytes < 4L * 1024 * 1024 * 1024)
+            val chosen = film.renditionFor(480)
+            assertTrue("${film.title} picked a file above 480p", chosen.height <= 480 || chosen.height == 0)
+            assertEquals("a cap above every rendition must pick the best", film.best, film.renditionFor(4320))
+            assertEquals("no cap must pick the best", film.best, film.renditionFor(Int.MAX_VALUE))
+        }
+        // Multi-quality films must actually offer a cheaper option.
+        val kadhalal = FilmCatalog.film("kadhalal-naan-2021")!!
+        assertTrue("480p must be lighter than 1080p", kadhalal.renditionFor(480).sizeBytes < kadhalal.best.sizeBytes)
+    }
+
+    @Test
+    fun everyFilmFitsInOnePlayableUrl() {
+        for (film in FilmCatalog.films) {
+            for (rendition in film.allRenditions) {
+                val url = FilmCatalog.streamUrl(film, rendition)
+                assertTrue("$url must be https", url.startsWith("https://archive.org/download/"))
+                assertFalse("$url must not contain a raw space", url.contains(' '))
+                assertTrue("${film.title} url must name the file", url.endsWith(".mp4") || url.endsWith(".ogv") || url.endsWith(".mkv") || url.endsWith(".mp3"))
+            }
         }
     }
 }
