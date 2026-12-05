@@ -103,3 +103,29 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.org.json)
 }
+
+// --- Compile-failure mirror -------------------------------------------------
+// GitHub Actions' log/artifact endpoints redirect to a storage host that is
+// blocked on some networks. The Job Summary API (checks API) is reachable, so
+// the workflow copies the Gradle error lines into an annotation through this
+// file. Local builds never touch it.
+tasks.register<Exec>("ciCompileCheck") {
+    group = "verification"
+    description = "Compiles release Kotlin and mirrors errors into build/ci-errors.txt"
+    commandLine(
+        File(rootDir, "gradlew").absolutePath,
+        "--no-daemon", "--console=plain", ":app:compileDebugKotlin",
+    )
+    isIgnoreExitValue = true
+    standardOutput = java.io.ByteArrayOutputStream()
+    errorOutput = standardOutput
+    doLast {
+        val text = standardOutput.toString()
+        val lines = text.lines().filter {
+            it.startsWith("e: ") || it.contains("error:") || it.contains("Unresolved reference")
+        }
+        File(layout.buildDirectory.get().asFile, "ci-errors.txt").writeText(
+            if (lines.isEmpty()) text.takeLast(4000) else lines.joinToString("\n"),
+        )
+    }
+}

@@ -70,6 +70,12 @@ class MainActivity : ComponentActivity() {
         startWatchingDownloads()
     }
 
+    override fun onResume() {
+        super.onResume()
+        startWatchingDownloads()
+        if (::downloads.isInitialized) refreshCurrentTab()
+    }
+
     override fun onStart() {
         super.onStart()
         // Showing the sheet here (not in onCreate) guarantees the activity is

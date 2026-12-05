@@ -140,6 +140,21 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+      - name: Mirror compile errors into the run summary
+        if: failure()
+        run: |
+          set +e
+          ./gradlew --no-daemon --console=plain :app:compileDebugKotlin > /tmp/kotlinc.log 2>&1
+          ERRORS="$(grep -E "^e: |error:|Unresolved reference" /tmp/kotlinc.log | head -60)"
+          [ -n "$ERRORS" ] || ERRORS="$(tail -c 3000 /tmp/kotlinc.log)"
+          echo "## Kotlin compiler errors" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo "$ERRORS" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo "$ERRORS" | while IFS= read -r line; do
+            [ -n "$line" ] && echo "::error::$line"
+          done
+
       - name: Run JVM unit tests
         run: |
           set -uo pipefail
