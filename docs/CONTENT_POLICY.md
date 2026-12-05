@@ -43,18 +43,33 @@ Every entry records:
 | `license` | Shown verbatim in the app; the tests check it is coherent with the year |
 | `sourceUrl` | The Internet Archive item page where the licence can be verified |
 | `archiveId` + `fileName` + `sizeBytes` | The real file, never a guessed URL |
+| `renditions` | Every quality the host publishes (`1080p`, `480p`, …) with its **real** byte size, so the picker cannot invent one |
 | `durationSeconds` | Runtime from the host's metadata |
 
 ## How entries are added (the review gate)
 
 1. Confirm the film is public domain in India (publication year before 1966) or
    that the host page carries a CC licence.
-2. Read the host item's file listing and copy the **exact** file name and size.
-   `FilmCatalog.pendingVerification` holds titles that look promising but have no
-   verified file yet; they are never shown in the UI.
+2. Read the host item's real file listing
+   (`https://archive.org/metadata/<id>/files`) and copy the **exact** file name,
+   byte size and video height. A title with no verified video file is simply not
+   added — there is no "pending" state in the shipped catalogue, because a film
+   without a real file cannot be played.
 3. Add the entry, run `./gradlew :app:testDebugUnitTest` — `FilmCatalogTest`
-   enforces licence coherence, HTTPS, URL encoding and "no unverified items".
+   enforces licence coherence, HTTPS, URL encoding, rendition sizes and that a
+   quality cap never returns a file larger than requested.
 4. Note the source and licence in the pull request.
+
+### Current catalogue (all files re-verified 2026-12-05)
+
+| Title | Year | Licence | Qualities |
+|---|---|---|---|
+| Thiruvilayadal | 1965 | Public domain in India | 480p, 360p |
+| Parasakthi | 1952 | Public domain in India | 480p (MP4), 480p (MKV) |
+| Kadhalal Naan | 2021 | CC BY-NC-SA 4.0 | 1080p, 480p, MP3 |
+| Pandri Kari | 2018 | CC BY-NC-SA 4.0 | 1080p, 480p |
+| Kalam | 2016 | CC BY-NC-ND 3.0 | 676p |
+| Enna Vachu 2 Peru Sambarichanga | 2017 | CC BY-NC-ND 3.0 | SD, OGV |
 
 ## What the user sees
 

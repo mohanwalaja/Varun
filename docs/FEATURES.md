@@ -13,7 +13,11 @@ Everything below is implemented in this repository. Nothing is a mockup.
   connection pool, HTTP/2 and 32 MB of HTTP caching. Range requests mean a
   9280-second film starts playing after a few hundred kilobytes.
 - **Track selection** – the tools row opens Media3's quality and subtitle
-  dialogs, so the viewer can pin 480p on mobile data or 720p on Wi-Fi.
+  dialogs, so the viewer can pin a rendition on mobile data or Wi-Fi.
+- **Every quality the host publishes is selectable before you download.** The
+  details sheet's picker lists real files with real sizes (`1080p · 7.9 GB`,
+  `480p · 316 MB`); picking one saves exactly that copy instead of a
+  multi-gigabyte master.
 - Downloads are stored in the same cache the player reads, so a downloaded film
   streams from disk instantly with no network.
 
@@ -25,10 +29,18 @@ Everything below is implemented in this repository. Nothing is a mockup.
 - `DownloadManager` with **4 parallel downloads**, **5 retries**, and ranged
   resume — an interrupted gigabyte download restarts from the last complete
   chunk, not from zero.
+- **Media3 `PlatformScheduler`** re-arms a paused queue (e.g. "Wi-Fi only")
+  when the requirement is met and after a reboot (`RECEIVE_BOOT_COMPLETED`).
 - A downloaded film is playable with the radio off: the player's data source is
   a `CacheDataSource` over the same cache the downloads land in.
 - Completed and failed downloads post one-shot notifications that open the
   Downloads tab.
+- **Per-quality storage**: downloads are keyed `film:<id>@<file>`, so a phone
+  with 8 GB free can keep the 480p copy of a film whose 1080p master is 8.3 GB.
+  The Downloads list shows which quality is on disk and removes that copy
+  without touching another.
+- **Playback prefers the saved copy** — watching offline never silently
+  re-downloads the larger rendition.
 
 ## 3. Ad-free
 

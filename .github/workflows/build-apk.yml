@@ -213,6 +213,16 @@ jobs:
                           msg=(node.text or '').strip().splitlines()[:3]
                           rows.append((case.get('classname'), case.get('name'), ' | '.join(msg)))
               print(f"**{total} tests, {fail} failures, {err} errors, {skip} skipped**\n")
+              # A green Gradle step with zero tests means the suite silently
+              # disappeared; fail loudly instead of passing an empty run.
+              # 12 is the catalogue's guard suite. Lower it when a test is
+              # intentionally deleted so accidential removal cannot slip by.
+              expected = 12
+              if total < expected:
+                  print(f"::error::Only {total} of {expected} unit tests ran")
+                  raise SystemExit(1)
+              if fail or err:
+                  raise SystemExit(1)
               if rows:
                   print("| Test | Failure |")
                   print("|---|---|")
