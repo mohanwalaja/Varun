@@ -143,34 +143,33 @@ jobs:
 
       - name: Mirror compiler errors into check annotations
         if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CHECK_RUN_ID: ${{ job.check_run_id }}
         run: |
           set +e
+          echo "check_run_id='${CHECK_RUN_ID}'"
           LOG=gradle-assemble.log
-          [ -f "$LOG" ] || exit 0
-          # The Actions log and artifact downloads redirect to a storage host
-          # that is unreachable from some networks, but the checks API is not.
-          # Publish each compiler error as an annotation (max 50) so the build
-          # output is readable without touching that host.
-          grep -E "^e: |^error:|Unresolved reference|Cannot access|Type mismatch" "$LOG" \
+          [ -f "$LOG" ] || { echo "no assemble log"; exit 0; }
+          grep -E "^e: |^error:|Unresolved reference|Cannot access|Type mismatch|Cannot be applied" "$LOG" \
             | sed 's/\r$//' | awk '!seen[$0]++' | head -50 > /tmp/errors.txt
           if [ ! -s /tmp/errors.txt ]; then
             grep -E "What went wrong|Execution failed|Caused by:" -A3 "$LOG" | head -20 > /tmp/errors.txt
           fi
-          if [ -s /tmp/errors.txt ]; then
+          echo "---- diagnostics ----"
+          head -40 /tmp/errors.txt
+          echo "---- posting ----"
+          if [ -n "${CHECK_RUN_ID}" ] && [ -s /tmp/errors.txt ]; then
             jq -Rs '{body: {version: "1.0", annotations: (split("\n") | map(select(length > 0)) | .[0:50] | map({path: "app", start_line: 1, end_line: 1, annotation_level: "failure", message: .}))}}' \
               < /tmp/errors.txt > annotations.json
-            curl -sS -X POST \
+            curl -sS -o /tmp/post.out -w "http=%{http_code}\n" -X POST \
               -H "Accept: application/vnd.github+json" \
               -H "Authorization: Bearer ${GH_TOKEN}" \
               -H "X-GitHub-Api-Version: 2022-11-28" \
               "https://api.github.com/repos/${GITHUB_REPOSITORY}/check-runs/${CHECK_RUN_ID}/annotations" \
-              -d @annotations.json | head -c 400 || true
-            echo
-            head -50 /tmp/errors.txt
+              -d @annotations.json
+            head -c 600 /tmp/post.out; echo
           fi
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CHECK_RUN_ID: ${{ job.check_run_id }}
 
       - name: Run JVM unit tests
         run: |
