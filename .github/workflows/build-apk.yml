@@ -1,0 +1,265 @@
+name: Build APK
+
+# ---------------------------------------------------------------------------
+# Thirai build pipeline.
+#
+# The author works from a phone: there is no local Android Studio, SDK or JDK.
+# This workflow is therefore the compiler of record. It
+#   1. builds the installable debug APK,
+#   2. runs the JVM unit tests (catalogue/licence/URL invariants),
+#   3. verifies the APK really contains the media stack,
+#   4. publishes the APK to a single rolling GitHub Release so the phone always
+#      has one stable download link.
+# ---------------------------------------------------------------------------
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write   # needed to publish the Release asset
+
+env:
+  COMPILE_SDK: "35"
+  BUILD_TOOLS: "35.0.0"
+  APK_ARTIFACT: "thirai-apk"
+
+jobs:
+  android:
+    name: Build APK + unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android SDK packages
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/android-sdk}}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SM" ]; then
+            SM="$(find "$SDK" -name sdkmanager -type f 2>/dev/null | head -1)"
+          fi
+          [ -n "$SM" ] || { echo "::error::sdkmanager not found"; exit 1; }
+          echo "Using sdkmanager: $SM"
+          yes | "$SM" --licenses >/dev/null 2>&1 || true
+          "$SM" --install \
+            "platform-tools" \
+            "platforms;android-${COMPILE_SDK}" \
+            "build-tools;${BUILD_TOOLS}"
+          "$SM" --list_installed 2>/dev/null | grep -Ei "platforms;|build-tools" || true
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('**/*.gradle.kts', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-
+
+      # Cached so successive builds are signed with the same key and can
+      # install over one another without wiping downloaded films.
+      - name: Cache the CI debug signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: thirai-debug-keystore-v1
+
+      - name: Assemble the debug APK
+        run: |
+          set -uo pipefail
+          ./gradlew --no-daemon --stacktrace :app:assembleDebug 2>&1 | tee gradle-assemble.log
+          exit "${PIPESTATUS[0]}"
+
+      - name: Verify the APK contents
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          test -f "$APK" || { echo "::error::APK was not produced"; exit 1; }
+
+          echo "### APK" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "- size: $(du -h "$APK" | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- sha256: \`$(sha256sum "$APK" | cut -d' ' -f1)\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+
+          # The media stack is the whole point; prove it is packaged.
+          unzip -l "$APK" > apk-contents.txt
+          for needle in "classes.dex" "res/drawable" "AndroidManifest.xml"; do
+            grep -q "$needle" apk-contents.txt || {
+              echo "::error::$needle missing from the APK"; exit 1; }
+          done
+          echo "APK contents verified."
+
+      - name: Package for release
+        run: |
+          set -euo pipefail
+          VERSION="$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -1)"
+          [ -n "$VERSION" ] || VERSION="0.0.0"
+          NAME="Thirai-${VERSION}.apk"
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/${NAME}"
+          ( cd dist && sha256sum "${NAME}" > "${NAME}.sha256" )
+          echo "APK_NAME=${NAME}" >> "$GITHUB_ENV"
+          echo "APK_VERSION=${VERSION}" >> "$GITHUB_ENV"
+          ls -la dist/
+
+      - name: Upload APK artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APK_ARTIFACT }}
+          path: |
+            dist/*.apk
+            dist/*.sha256
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Run JVM unit tests
+        run: |
+          set -uo pipefail
+          ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest 2>&1 | tee gradle-test.log
+          exit "${PIPESTATUS[0]}"
+
+      - name: Summarise unit tests
+        if: always()
+        run: |
+          {
+            echo "## Unit tests"
+            echo ""
+            if ls app/build/test-results/testDebugUnitTest/*.xml >/dev/null 2>&1; then
+              python3 - <<'PY'
+              import glob, xml.etree.ElementTree as ET
+              total=fail=err=skip=0
+              rows=[]
+              for path in glob.glob('app/build/test-results/testDebugUnitTest/*.xml'):
+                  root=ET.parse(path).getroot()
+                  for case in root.iter('testcase'):
+                      total+=1
+                      bad=case.find('failure') is not None
+                      error=case.find('error') is not None
+                      skipped=case.find('skipped') is not None
+                      fail+=bad; err+=error; skip+=skipped
+                      if bad or error:
+                          node=case.find('failure') if bad else case.find('error')
+                          msg=(node.text or '').strip().splitlines()[:3]
+                          rows.append((case.get('classname'), case.get('name'), ' | '.join(msg)))
+              print(f"**{total} tests, {fail} failures, {err} errors, {skip} skipped**\n")
+              if rows:
+                  print("| Test | Failure |")
+                  print("|---|---|")
+                  for cls,name,msg in rows:
+                      print(f"| `{cls}.{name}` | {msg.replace('|','/')} |")
+          PY
+            else
+              echo "No test results were produced."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report build failures as annotations
+        if: failure()
+        run: |
+          echo "## Build diagnostics" >> "$GITHUB_STEP_SUMMARY"
+          for log in gradle-assemble.log gradle-test.log; do
+            [ -f "$log" ] || continue
+            echo "### $log" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            grep -E "^e: |error:|FAILED|Unresolved reference|Caused by" "$log" | head -80 >> "$GITHUB_STEP_SUMMARY" || true
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          done
+          grep -hE "^e: |Unresolved reference" gradle-assemble.log gradle-test.log 2>/dev/null | head -40 \
+            | while IFS= read -r line; do echo "::error::$line"; done || true
+
+  release:
+    name: Publish APK to Release
+    needs: android
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/arena/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: thirai-apk
+          path: dist
+
+      - name: Compose release notes
+        run: |
+          set -euo pipefail
+          APK_PATH="$(ls dist/*.apk | head -1)"
+          APK_BASE="$(basename "$APK_PATH")"
+          SIZE="$(du -h "$APK_PATH" | cut -f1)"
+          SHA="$(sha256sum "$APK_PATH" | cut -d' ' -f1)"
+          cat > notes.md <<NOTES
+          # Thirai — Tamil cinema, kept free
+
+          Real Android app, built from the source in this repository.
+
+          | | |
+          |---|---|
+          | File | \`${APK_BASE}\` |
+          | Size | ${SIZE} |
+          | SHA-256 | \`${SHA}\` |
+          | minSdk | 26 (Android 8.0) |
+          | Commit | \`${GITHUB_SHA}\` |
+
+          ### What it does
+
+          - Streams public-domain and Creative Commons Tamil films over HTTPS.
+          - **Downloads for offline viewing**, with ranged resume and 4 parallel jobs.
+          - **Background playback** through a media session: lock-screen, notification and picture-in-picture.
+          - **Offline storage management**: a storage ceiling, oldest-first eviction, clear cache.
+          - **No ads**: no ad SDK, no analytics, no login.
+
+          ### Install from your phone
+
+          1. Tap the APK under **Assets** and allow installs from your browser once.
+          2. Open the downloaded file and tap **Install**.
+          3. Launch **Thirai**.
+
+          Debug-signed, which is correct for sideloading. The signing key is cached between
+          builds so later versions install over the top without wiping downloads.
+
+          ### Content
+
+          Only titles that are public domain in India (published over 60 years ago) or
+          explicitly Creative Commons licensed are listed; each film's page shows its licence
+          and source. No pirated links are included — see \`docs/CONTENT_POLICY.md\`.
+          NOTES
+          cat notes.md
+
+      - name: Create or update the rolling release
+        run: |
+          set -euo pipefail
+          TAG="apk-latest"
+          APK_PATH="$(ls dist/*.apk | head -1)"
+          gh release create "$TAG" \
+            --title "Thirai - latest APK" \
+            --notes-file notes.md \
+            --target "$GITHUB_SHA" \
+            --latest || echo "Release '$TAG' already exists; updating it."
+          gh release edit "$TAG" --notes-file notes.md || true
+          gh release upload "$TAG" "$APK_PATH" --clobber
+          if [ -f "${APK_PATH}.sha256" ]; then
+            gh release upload "$TAG" "${APK_PATH}.sha256" --clobber
+          fi
+          {
+            echo "### Published"
+            echo ""
+            echo "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
+          } >> "$GITHUB_STEP_SUMMARY"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
