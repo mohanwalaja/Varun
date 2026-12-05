@@ -115,6 +115,18 @@ jobs:
             grep -q "$needle" apk-contents.txt || {
               echo "::error::$needle missing from the APK"; exit 1; }
           done
+          # Media3 ships its player UI as XML assets that live in res/ (not
+          # classes.dex). The player is only functional if they are packaged,
+          # so assert on them explicitly, plus every Media3 library.
+          unzip -l "$APK" | grep -E "res/.*media3" | head -20 > media3-res.txt || true
+          if [ ! -s media3-res.txt ]; then
+            echo "::error::Media3 player resources are missing from res/ (R8 shrinking is stripping them)"
+            exit 1
+          fi
+          echo "### Media3 resources" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          cat media3-res.txt >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
           echo "APK contents verified."
 
       - name: Package for release
