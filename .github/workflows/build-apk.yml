@@ -315,28 +315,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: gradle-logs
-          path: logs
-      - name: Collect evidence
+
+      - name: Publish a receipt to the ci-log branch
         run: |
           set -euo pipefail
           mkdir -p build/ci
-          for f in logs/*.log; do [ -f "$f" ] && cp "$f" "build/ci/$(basename "$f")"; done
           {
-            echo "result: ${{ needs.android.result }}"
-            echo "commit: ${GITHUB_SHA}"
-            echo
-            echo "== unit test table (from XML) =="
-            grep -hoE '<testsuite [^>]*' app/build/test-results/testDebugUnitTest/*.xml 2>/dev/null || true
-            grep -hoE '<testcase name="[^"]*" classname="[^"]*"' app/build/test-results/testDebugUnitTest/*.xml 2>/dev/null || true
+            echo "commit:  ${GITHUB_SHA}"
+            echo "result:  ${{ needs.android.result }}"
+            echo "run:     https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo "time:    $(date -u +%FT%TZ)"
           } > build/ci/summary.txt
           cat build/ci/summary.txt
-          ls -la build/ci
           git config user.name "ci-log"
           git config user.email "ci-log@users.noreply.github.com"
           git checkout --orphan ci-log
-          git add -f build/ci
-          git commit -m "build log for ${GITHUB_SHA}"
+          git add -f build/ci/summary.txt
+          git commit -m "build receipt for ${GITHUB_SHA}"
           git push --force origin HEAD:ci-log
