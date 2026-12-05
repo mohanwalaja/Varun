@@ -307,3 +307,27 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  ci-log:
+    name: Publish raw build log (scratch branch)
+    needs: android
+    if: always() && needs.android.result == 'failure'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: gradle-logs
+          path: logs
+      - name: Publish the log to the ci-log branch
+        run: |
+          set -euo pipefail
+          mkdir -p build/ci
+          for f in logs/*.log; do [ -f "$f" ] && cp "$f" "build/ci/$(basename "$f")"; done
+          ls -la build/ci
+          git config user.name "ci-log"
+          git config user.email "ci-log@users.noreply.github.com"
+          git checkout --orphan ci-log
+          git add -f build/ci
+          git commit -m "build log for ${GITHUB_SHA}"
+          git push --force origin HEAD:ci-log
