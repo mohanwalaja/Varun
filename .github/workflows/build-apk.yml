@@ -23,6 +23,7 @@ concurrency:
 
 permissions:
   contents: write   # needed to publish the Release asset
+  checks: write     # needed to attach build diagnostics as annotations
 
 env:
   COMPILE_SDK: "35"
